@@ -233,6 +233,12 @@ The core defines structure. Handlers define behavior.
 
 Fragile does not implement HTTP. It defines it.
 
+## Roadmap
+Versions are properties, not feature counts.
+
+The next landing point is v0.1 — the rejection is total.  
+See [ROADMAP.md](ROADMAP.md).
+
 ## License
 Copyright KEI SAWAMURA 2026.  
 Fragile is licensed under the MIT License. Use, copy, and modify freely.
