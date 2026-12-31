@@ -38,6 +38,33 @@ pub const Error = error{
     ObsoleteLineFolding,
 };
 
+/// Why a buffer that reached capacity cannot become a message.
+/// Disjoint from Error: parse() is capacity-blind and never returns these.
+pub const Overflow = error{
+    RequestLineTooLong,
+    HeaderFieldsTooLarge,
+    BodyTooLarge,
+};
+
+/// Classify a buffer that reached capacity without completing a message.
+///
+/// The message can no longer complete: no room remains. This is always a
+/// rejection, so the result is an Overflow and never `Incomplete`.
+pub fn overflow(buf: []const u8) Overflow {
+    // No line terminator: the request line itself does not fit.
+    if (std.mem.indexOf(u8, buf, "\r\n") == null) {
+        return error.RequestLineTooLong;
+    }
+
+    // No header terminator: the field block does not fit.
+    if (std.mem.indexOf(u8, buf, "\r\n\r\n") == null) {
+        return error.HeaderFieldsTooLarge;
+    }
+
+    // The field block is complete, so the body is what does not fit.
+    return error.BodyTooLarge;
+}
+
 /// Parse HTTP/1.1 request. Pure function.
 pub fn parse(buf: []const u8) Error!Request {
     // Find header end
@@ -507,4 +534,22 @@ test "parseHeaderLine: accept field-value with space" {
     const hdr = try parseHeaderLine("X-Custom: hello world");
     try testing.expectEqualStrings("X-Custom", hdr.name);
     try testing.expectEqualStrings("hello world", hdr.value);
+}
+
+test "overflow: request line without terminator" {
+    try testing.expectEqual(error.RequestLineTooLong, overflow("GET /aaaaaaaaaaaaaaaa"));
+}
+
+test "overflow: header block without terminator" {
+    try testing.expectEqual(
+        error.HeaderFieldsTooLarge,
+        overflow("GET / HTTP/1.1\r\nHost: x\r\nX-Pad: aaaaaaaa"),
+    );
+}
+
+test "overflow: body beyond capacity" {
+    try testing.expectEqual(
+        error.BodyTooLarge,
+        overflow("POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 99999\r\n\r\naaaa"),
+    );
 }

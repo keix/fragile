@@ -127,8 +127,14 @@ pub const Connection = struct {
         self.state = .reading;
     }
 
+    /// No room remains in the read buffer.
+    /// A message that is not complete here can never complete.
+    pub fn atCapacity(self: *const Connection) bool {
+        return self.read_pos >= self.read_buf.len;
+    }
+
     pub fn read(self: *Connection) !usize {
-        if (self.read_pos >= self.read_buf.len) {
+        if (self.atCapacity()) {
             return error.BufferFull;
         }
 
@@ -247,4 +253,12 @@ test "Outgoing: done when all sent" {
 
     out.body_pos = 5;
     try testing.expect(out.done());
+}
+
+test "atCapacity: full when read_pos reaches buffer length" {
+    var conn = Connection.init(0);
+    try testing.expect(!conn.atCapacity());
+
+    conn.read_pos = conn.read_buf.len;
+    try testing.expect(conn.atCapacity());
 }

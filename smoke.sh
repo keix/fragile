@@ -98,6 +98,17 @@ check "double SP after method" "400" "$(status 'GET  / HTTP/1.1\r\nHost: x\r\nCo
 check "double SP before proto" "400" "$(status 'GET /  HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n')"
 
 echo ""
+echo "=== Oversized Input ==="
+
+# read_buf is 4096 bytes. Anything that cannot complete within it is answered,
+# not closed, and the status names which part did not fit.
+PAD=$(head -c 5000 /dev/zero | tr '\0' 'a')
+
+check "long request line" "414" "$(status "GET /$PAD HTTP/1.1\r\nHost: x\r\n\r\n")"
+check "large header block" "431" "$(status "GET / HTTP/1.1\r\nHost: x\r\nX-Pad: $PAD\r\n\r\n")"
+check "large body" "413" "$(status "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 99999\r\n\r\n$PAD")"
+
+echo ""
 echo "=== Response Body ==="
 
 check "body contains html" "1" "$(curl -s http://127.0.0.1:$PORT/ | grep -c '<!doctype html>')"

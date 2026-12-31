@@ -222,6 +222,8 @@ Handler(Request) → Response
 
 All extensions are implemented as handlers.
 
+A handler cannot fail. Failure is behavior, and behavior is a Response.
+
 Modules are independent. Modules do not share state.  
 Allocation, if any, is explicit and local. The core flow is fixed.
 

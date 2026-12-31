@@ -17,6 +17,7 @@ const parser = @import("parser.zig");
 const Status = @import("status.zig").Status;
 
 pub const Error = parser.Error;
+pub const Overflow = parser.Overflow;
 
 /// The status that answers a rejection.
 ///
@@ -49,6 +50,20 @@ pub fn statusOf(err: Error) ?Status {
         // Well formed. The version is refused.
         error.InvalidProtocol,
         => .http_version_not_supported,
+    };
+}
+
+/// The status that answers a buffer which filled without completing a message.
+///
+/// Not optional: an overflow is always a rejection. No room remains, so no
+/// further byte can complete the message.
+///
+/// This switch has no `else` either.
+pub fn statusOfOverflow(err: Overflow) Status {
+    return switch (err) {
+        error.RequestLineTooLong => .uri_too_long,
+        error.HeaderFieldsTooLarge => .request_header_fields_too_large,
+        error.BodyTooLarge => .content_too_large,
     };
 }
 
@@ -90,4 +105,20 @@ test "rejection: refused version answers 505" {
 
 test "rejection: incomplete is not a rejection" {
     try testing.expectEqual(@as(?Status, null), statusOf(error.Incomplete));
+}
+
+test "rejection: every overflow is named" {
+    inline for (@typeInfo(Overflow).error_set.?) |e| {
+        const err = @field(Overflow, e.name);
+        _ = statusOfOverflow(err);
+    }
+}
+
+test "rejection: overflow answers by what does not fit" {
+    try testing.expectEqual(Status.uri_too_long, statusOfOverflow(error.RequestLineTooLong));
+    try testing.expectEqual(
+        Status.request_header_fields_too_large,
+        statusOfOverflow(error.HeaderFieldsTooLarge),
+    );
+    try testing.expectEqual(Status.content_too_large, statusOfOverflow(error.BodyTooLarge));
 }

@@ -42,6 +42,9 @@ const status_lines = struct {
     const @"400" = "HTTP/1.1 400 Bad Request\r\nContent-Length: ";
     const @"404" = "HTTP/1.1 404 Not Found\r\nContent-Length: ";
     const @"405" = "HTTP/1.1 405 Method Not Allowed\r\nContent-Length: ";
+    const @"413" = "HTTP/1.1 413 Content Too Large\r\nContent-Length: ";
+    const @"414" = "HTTP/1.1 414 URI Too Long\r\nContent-Length: ";
+    const @"431" = "HTTP/1.1 431 Request Header Fields Too Large\r\nContent-Length: ";
     const @"501" = "HTTP/1.1 501 Not Implemented\r\nContent-Length: ";
     const @"505" = "HTTP/1.1 505 HTTP Version Not Supported\r\nContent-Length: ";
 
@@ -51,6 +54,9 @@ const status_lines = struct {
             .bad_request => @"400",
             .not_found => @"404",
             .method_not_allowed => @"405",
+            .content_too_large => @"413",
+            .uri_too_long => @"414",
+            .request_header_fields_too_large => @"431",
             .not_implemented => @"501",
             .http_version_not_supported => @"505",
         };
@@ -147,6 +153,36 @@ test "serializeHeader: 200 OK with close" {
 
     try testing.expectEqualStrings(
         "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\n",
+        buf[0..len],
+    );
+}
+
+test "serializeHeader: 413 Content Too Large" {
+    var buf: [256]u8 = undefined;
+    const len = serializeHeader(.content_too_large, 0, &buf, true);
+
+    try testing.expectEqualStrings(
+        "HTTP/1.1 413 Content Too Large\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        buf[0..len],
+    );
+}
+
+test "serializeHeader: 414 URI Too Long" {
+    var buf: [256]u8 = undefined;
+    const len = serializeHeader(.uri_too_long, 0, &buf, true);
+
+    try testing.expectEqualStrings(
+        "HTTP/1.1 414 URI Too Long\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        buf[0..len],
+    );
+}
+
+test "serializeHeader: 431 Request Header Fields Too Large" {
+    var buf: [256]u8 = undefined;
+    const len = serializeHeader(.request_header_fields_too_large, 0, &buf, true);
+
+    try testing.expectEqualStrings(
+        "HTTP/1.1 431 Request Header Fields Too Large\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
         buf[0..len],
     );
 }

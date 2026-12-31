@@ -122,19 +122,41 @@ A rejection carries no body. The status line states the reason, and
 **Done when:** `parser.Error` has no variant without a status, and the mapping
 compiles without `else`.
 
-#### 2. Answer oversized input
+#### 2. Answer oversized input — landed
 
-`Connection.read` reports overflow by kind instead of a single `BufferFull`:
+`parser.overflow` classifies a buffer that reached capacity without completing a
+message. The reason names the part that did not fit:
 
 | condition | status |
 | --- | --- |
 | request line unterminated at capacity | 414 URI Too Long |
 | header block unterminated at capacity | 431 Request Header Fields Too Large |
-| `Content-Length` exceeds capacity | 413 Content Too Large |
+| body beyond capacity | 413 Content Too Large |
 
-The response is written, then the connection closes.
+`Overflow` is a separate error set from `Error`, because `parse` is
+capacity-blind and can never return one. Each set has its own total mapping, and
+`statusOfOverflow` returns a `Status` rather than `?Status`: an overflow is
+always a rejection, since no further byte can complete the message.
+
+The buffer is answered as soon as it is known to be full, not on the next read.
+A full buffer that is not a message can never become one, and waiting would
+answer `408` to something that is not a timeout.
+
+The handler boundary narrows in the same step:
+
+```
+Handler(Request) → Response        // was: anyerror!Response
+```
+
+A handler cannot fail. Failure is behavior, and behavior is a Response — a
+missing file answers `404`, an unreachable upstream answers `502`. With
+`anyerror` gone, the loop has no handler error to swallow, and the last silent
+close on a well formed request disappears with it.
 
 **Done when:** no received byte reaches a closed socket without a response.
+
+A close with no response is correct in exactly one case: there is no peer left
+to answer. A read error or EOF is that case. Nothing else is.
 
 #### 3. Bound every connection in time
 
@@ -147,8 +169,16 @@ Incomplete input is then rejected, as Scope says it is.
 A linear sweep over `MAX_CONNECTIONS` costs nothing at this scale. It needs no
 timer wheel, and will not get one until measurement demands it.
 
+The deadline also makes the close safe. Closing a socket while bytes sit unread
+in its receive queue makes the kernel send RST, and an RST discards whatever the
+peer has received but not yet read — including the rejection just written. A
+client still sending when it is rejected can therefore lose its answer. The fix
+is a bounded drain before close, and the bound is the deadline, which is why it
+belongs to this step and not to step 2.
+
 **Done when:** a connection that sends nothing is answered and released within
-the deadline, and no slot is held by a client that never speaks.
+the deadline, no slot is held by a client that never speaks, and a rejection
+written to a still-sending peer is not destroyed by the close that follows it.
 
 #### 4. Prove it on the wire
 

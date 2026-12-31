@@ -127,20 +127,29 @@ pub const Loop = struct {
     }
 
     fn handleRead(self: *Loop, conn: *Connection) void {
-        const n = conn.read() catch {
-            self.closeConnection(conn);
-            return;
+        // A read error leaves no peer to answer. Closing is the only outcome.
+        const n = conn.read() catch |err| switch (err) {
+            // Unreachable while the capacity check below answers first. Kept
+            // because a full buffer is answerable, and must never be a close.
+            error.BufferFull => return self.rejectOverflow(conn),
+            else => return self.closeConnection(conn),
         };
 
+        // Peer is gone.
         if (n == 0) {
             self.closeConnection(conn);
             return;
         }
 
         const req = parser.parse(conn.buffer()) catch |err| {
-            // No status: the message is incomplete, not invalid. Keep reading.
-            const status = rejection.statusOf(err) orelse return;
-            self.reject(conn, status);
+            if (rejection.statusOf(err)) |status| {
+                self.reject(conn, status);
+                return;
+            }
+
+            // Incomplete, not invalid. With no room left it can never
+            // complete, so the buffer is answered now rather than waited on.
+            if (conn.atCapacity()) self.rejectOverflow(conn);
             return;
         };
 
@@ -152,10 +161,7 @@ pub const Loop = struct {
             true;
         conn.requests_served += 1;
 
-        const res = self.handler(&self.ctx, req, conn.scratch()) catch {
-            self.closeConnection(conn);
-            return;
-        };
+        const res = self.handler(&self.ctx, req, conn.scratch());
 
         self.sendResponse(conn, res);
     }
@@ -252,6 +258,11 @@ pub const Loop = struct {
     fn reject(self: *Loop, conn: *Connection, status: Status) void {
         conn.keep_alive = false;
         self.sendResponse(conn, response.reject(status));
+    }
+
+    /// Answer a buffer that filled without completing a message.
+    fn rejectOverflow(self: *Loop, conn: *Connection) void {
+        self.reject(conn, rejection.statusOfOverflow(parser.overflow(conn.buffer())));
     }
 
     fn closeConnection(self: *Loop, conn: *Connection) void {
