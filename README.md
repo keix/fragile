@@ -83,7 +83,12 @@ RFC 9111 - HTTP Caching
 https://www.rfc-editor.org/rfc/rfc9111
 
 This implementation defines message syntax (RFC 9112).  
-Semantics (RFC 9110) and caching (RFC 9111) are intentionally out of scope.
+Caching (RFC 9111) is intentionally out of scope.
+
+So is semantics (RFC 9110), except where the wire requires it of an origin
+server: `Date` (§6.6.1) and `Content-Type` (§8.3). Nothing else.
+
+The exception is a closed list, not a direction of travel.
 
 ## Scope
 Fragile defines a strict HTTP/1.1 (RFC 9112) message layer.
@@ -94,6 +99,8 @@ Invalid or incomplete input is rejected.
 The implementation operates at the syntax level only.  
 It does not interpret message semantics.
 
+It declares the type of what it serves. It does not inspect it.
+
 The following are in scope:
 
 - Request line parsing (method, path, protocol)
@@ -101,11 +108,12 @@ The following are in scope:
 - Content-Length handling
 - Message completeness validation
 - Response serialization
+- Representation metadata (`Content-Type`, `Date`)
 - Connection lifecycle management (keep-alive)
 
 The following are out of scope:
 
-- HTTP semantics (RFC 9110)
+- HTTP semantics (RFC 9110), beyond the two clauses named above
 - Caching (RFC 9111)
 - Content interpretation (e.g. JSON, form, multipart)
 - Transfer encodings (e.g. chunked)
@@ -277,7 +285,8 @@ Fragile does not implement HTTP. It defines it.
 ## Roadmap
 Versions are properties, not feature counts.
 
-The next landing point is v0.1 — the rejection is total.  
+v0.1 — the rejection is total — has landed.  
+The next landing point is v0.2 — the answer is defined.  
 See [ROADMAP.md](ROADMAP.md).
 
 ## License
