@@ -26,11 +26,14 @@ pub const Response = struct {
     content_length: usize,
 };
 
-pub const bad_request: Response = .{
-    .status = .bad_request,
-    .body = .{ .slice = "Bad Request" },
-    .content_length = "Bad Request".len,
-};
+/// A rejection carries no body. The status line states the reason.
+pub fn reject(status: Status) Response {
+    return .{
+        .status = status,
+        .body = .{ .slice = "" },
+        .content_length = 0,
+    };
+}
 
 // Status line templates (compile-time)
 // Connection is a separate dimension, not encoded here.
@@ -39,6 +42,12 @@ const status_lines = struct {
     const @"400" = "HTTP/1.1 400 Bad Request\r\nContent-Length: ";
     const @"404" = "HTTP/1.1 404 Not Found\r\nContent-Length: ";
     const @"405" = "HTTP/1.1 405 Method Not Allowed\r\nContent-Length: ";
+    const @"408" = "HTTP/1.1 408 Request Timeout\r\nContent-Length: ";
+    const @"413" = "HTTP/1.1 413 Content Too Large\r\nContent-Length: ";
+    const @"414" = "HTTP/1.1 414 URI Too Long\r\nContent-Length: ";
+    const @"431" = "HTTP/1.1 431 Request Header Fields Too Large\r\nContent-Length: ";
+    const @"501" = "HTTP/1.1 501 Not Implemented\r\nContent-Length: ";
+    const @"505" = "HTTP/1.1 505 HTTP Version Not Supported\r\nContent-Length: ";
 
     inline fn get(status: Status) []const u8 {
         return switch (status) {
@@ -46,6 +55,12 @@ const status_lines = struct {
             .bad_request => @"400",
             .not_found => @"404",
             .method_not_allowed => @"405",
+            .request_timeout => @"408",
+            .content_too_large => @"413",
+            .uri_too_long => @"414",
+            .request_header_fields_too_large => @"431",
+            .not_implemented => @"501",
+            .http_version_not_supported => @"505",
         };
     }
 };
@@ -142,6 +157,64 @@ test "serializeHeader: 200 OK with close" {
         "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\n",
         buf[0..len],
     );
+}
+
+test "serializeHeader: 413 Content Too Large" {
+    var buf: [256]u8 = undefined;
+    const len = serializeHeader(.content_too_large, 0, &buf, true);
+
+    try testing.expectEqualStrings(
+        "HTTP/1.1 413 Content Too Large\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        buf[0..len],
+    );
+}
+
+test "serializeHeader: 414 URI Too Long" {
+    var buf: [256]u8 = undefined;
+    const len = serializeHeader(.uri_too_long, 0, &buf, true);
+
+    try testing.expectEqualStrings(
+        "HTTP/1.1 414 URI Too Long\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        buf[0..len],
+    );
+}
+
+test "serializeHeader: 431 Request Header Fields Too Large" {
+    var buf: [256]u8 = undefined;
+    const len = serializeHeader(.request_header_fields_too_large, 0, &buf, true);
+
+    try testing.expectEqualStrings(
+        "HTTP/1.1 431 Request Header Fields Too Large\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        buf[0..len],
+    );
+}
+
+test "serializeHeader: 501 Not Implemented" {
+    var buf: [256]u8 = undefined;
+    const len = serializeHeader(.not_implemented, 0, &buf, true);
+
+    try testing.expectEqualStrings(
+        "HTTP/1.1 501 Not Implemented\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        buf[0..len],
+    );
+}
+
+test "serializeHeader: 505 HTTP Version Not Supported" {
+    var buf: [256]u8 = undefined;
+    const len = serializeHeader(.http_version_not_supported, 0, &buf, true);
+
+    try testing.expectEqualStrings(
+        "HTTP/1.1 505 HTTP Version Not Supported\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        buf[0..len],
+    );
+}
+
+test "reject: carries no body" {
+    const res = reject(.bad_request);
+
+    try testing.expectEqual(Status.bad_request, res.status);
+    try testing.expectEqual(@as(usize, 0), res.content_length);
+    try testing.expectEqualStrings("", res.body.slice);
 }
 
 test "serializeHeader: 404 Not Found" {

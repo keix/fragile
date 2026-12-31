@@ -15,25 +15,18 @@ const process = @import("../net/sys/process.zig");
 const Listener = @import("../net/listener.zig").Listener;
 const Loop = @import("loop.zig").Loop;
 const handler = @import("../http/handler.zig");
-const gate = @import("../http/gate.zig");
+
 pub const Worker = struct {
     listener: *Listener,
     handler: handler.Handler,
-    gates: []const gate.Gate,
     num_workers: usize,
     children: [16]process.pid_t,
     child_count: usize,
 
-    pub fn init(
-        listener: *Listener,
-        gates: []const gate.Gate,
-        h: handler.Handler,
-        num_workers: usize,
-    ) Worker {
+    pub fn init(listener: *Listener, h: handler.Handler, num_workers: usize) Worker {
         return .{
             .listener = listener,
             .handler = h,
-            .gates = gates,
             .num_workers = @min(num_workers, 16),
             .children = undefined,
             .child_count = 0,
@@ -65,7 +58,7 @@ pub const Worker = struct {
     }
 
     fn runWorker(self: *Worker) noreturn {
-        var loop = Loop.init(self.listener, self.gates, self.handler, .{}) catch {
+        var loop = Loop.init(self.listener, self.handler, .{}) catch {
             std.process.exit(1);
         };
         defer loop.deinit();

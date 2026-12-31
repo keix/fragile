@@ -116,9 +116,7 @@ flowchart LR
     A[bytes] --> B[parser]
     B -->|valid| C[Request]
     B -->|invalid| D[close]
-    C --> E[gate]
-    E -->|pass| F[handler]
-    E -->|reject| D
+    C --> F[handler]
     F --> G[Response]
     G --> H[bytes]
 ```
@@ -132,11 +130,15 @@ flowchart LR
 
     C -->|EPOLLIN| R[reading]
     R --> W[writing]
-    R -->|invalid| X[closing]
+    R -->|rejected| W
+    R -->|deadline| W
 
     W -->|keep-alive| R
-    W -->|close| X
+    W -->|close| D[draining]
+    D --> X[closing]
 ```
+
+Invalid input does not reach `closing` directly. It is answered first.
 
 No layer guesses intent.  
 No layer corrects invalid input.  
@@ -155,6 +157,7 @@ src/
       socket.zig         -- syscall remap (socket/bind/listen/accept)
       process.zig        -- syscall remap (fork/waitpid/sigaction)
       mem.zig            -- syscall remap (mmap/munmap)
+      time.zig           -- syscall remap (clock_gettime)
     listener.zig         -- composes syscalls into listening socket
   server/
     worker.zig           -- forks workers, monitors children
@@ -165,16 +168,14 @@ src/
     request.zig          -- defines HTTP request structures
     response.zig         -- defines Response and serializes to bytes
     status.zig           -- protocol data (200, 400, 404...)
+    rejection.zig        -- maps rejection reason to status
     handler.zig          -- defines Handler boundary
-    gate.zig             -- pass or reject decisions
     http1/
       parser.zig         -- HTTP/1.1 parsing logic
-  payload/
-    payload.zig          -- payload type definition (stub)
-    json.zig             -- JSON parsing (stub)
-    form.zig             -- form-urlencoded parsing (stub)
-    multipart.zig        -- multipart/form-data parsing (stub)
 ```
+
+Every file is reachable from `main.zig` and defines behavior that exists.  
+Nothing is reserved for later.
 
 ### Execution Model
 Fragile uses a multi-process architecture.
@@ -212,6 +213,28 @@ descriptor with `sendfile`.
 There is no allocator. There is no heap. The bound is declared at startup, and
 the kernel is the only source of memory.
 
+### Deadlines
+Waiting is bounded. A connection that stops making progress is answered and
+released.
+
+```
+IDLE_TIMEOUT_MS     5000    silence allowed before a connection is swept
+SWEEP_INTERVAL_MS   1000    epoll timeout, and how often the table is swept
+MAX_DRAIN_BYTES     64 KiB  discarded before a close gives up on draining
+```
+
+A request begun and never finished is incomplete input, and incomplete input is
+rejected: it is answered `408` rather than waited on. A connection that sent
+nothing asked nothing, and is closed without a response.
+
+The loop owns the clock. It reads the monotonic clock once per wakeup, and
+connections store the time they are given rather than reading it themselves.
+
+Before closing, a connection drains. Closing a socket with bytes still unread in
+its receive queue makes the kernel send RST, and an RST discards whatever the
+peer has received but not yet read -- including the answer. Draining lets the
+close send FIN instead, so the answer survives.
+
 ## Design
 No allocation in the HTTP core. Non-blocking I/O. Explicit state.
 
@@ -225,6 +248,8 @@ Handler(Request) → Response
 ```
 
 All extensions are implemented as handlers.
+
+A handler cannot fail. Failure is behavior, and behavior is a Response.
 
 Modules are independent. Modules do not share state.  
 Allocation, if any, is explicit and local. The core flow is fixed.

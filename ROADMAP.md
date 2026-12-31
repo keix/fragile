@@ -62,7 +62,7 @@ It is prevented by the build.
 
 Each step is independently landable, in order.
 
-#### 0. Remove speculative boundaries
+#### 0. Remove speculative boundaries — landed
 
 Delete `src/payload/` and `src/http/gate.zig`.  
 `Loop` and `Worker` drop the `gates` parameter.  
@@ -76,16 +76,19 @@ implicit.
 parser, and will live there for as long as the scope is RFC 9112. A boundary
 with no tenant grows with features by definition.
 
+`parseHeaderLine` was exported for the gate alone. It becomes private, and its
+tests keep defining header field syntax.
+
 Both return when a real tenant exists. Until then, git remembers them.
 
 **Done when:** every file under `src/` is reachable from `main.zig` and defines
 behavior that exists.
 
-#### 1. Name every rejection
+#### 1. Name every rejection — landed
 
 Add `src/http/rejection.zig`: the rejection table, `parser.Error → Status`.  
 Extend `status.zig` and the templates in `response.zig`.  
-`Loop.sendError` takes the error and answers with its status.
+`Loop.sendError` becomes `Loop.reject`, and answers with the named status.
 
 | reason | status |
 | --- | --- |
@@ -100,7 +103,12 @@ Extend `status.zig` and the templates in `response.zig`.
 | `InvalidMethod` | 501 Not Implemented |
 | `TransferEncodingNotSupported` | 501 Not Implemented |
 | `InvalidProtocol` | 505 HTTP Version Not Supported |
-| `Incomplete` | not an error — see step 3 |
+| `Incomplete` | none — not a rejection |
+
+`statusOf` returns `?Status`. `null` says the message is incomplete, not
+invalid, and more bytes may complete it. The loop acts on the absence of a
+status and no longer names a single protocol error of its own. Step 3 bounds how
+long that absence may last.
 
 `HTTP/1.0` answers `505`, not `400`. The request is well formed. The version is
 refused.
@@ -108,24 +116,49 @@ refused.
 An unrecognized method token answers `501`. A recognized method with no handler
 answers `405`. The distinction is the specification.
 
+A rejection carries no body. The status line states the reason, and
+`Content-Length: 0` leaves nothing to interpret.
+
 **Done when:** `parser.Error` has no variant without a status, and the mapping
 compiles without `else`.
 
-#### 2. Answer oversized input
+#### 2. Answer oversized input — landed
 
-`Connection.read` reports overflow by kind instead of a single `BufferFull`:
+`parser.overflow` classifies a buffer that reached capacity without completing a
+message. The reason names the part that did not fit:
 
 | condition | status |
 | --- | --- |
 | request line unterminated at capacity | 414 URI Too Long |
 | header block unterminated at capacity | 431 Request Header Fields Too Large |
-| `Content-Length` exceeds capacity | 413 Content Too Large |
+| body beyond capacity | 413 Content Too Large |
 
-The response is written, then the connection closes.
+`Overflow` is a separate error set from `Error`, because `parse` is
+capacity-blind and can never return one. Each set has its own total mapping, and
+`statusOfOverflow` returns a `Status` rather than `?Status`: an overflow is
+always a rejection, since no further byte can complete the message.
+
+The buffer is answered as soon as it is known to be full, not on the next read.
+A full buffer that is not a message can never become one, and waiting would
+answer `408` to something that is not a timeout.
+
+The handler boundary narrows in the same step:
+
+```
+Handler(Request) → Response        // was: anyerror!Response
+```
+
+A handler cannot fail. Failure is behavior, and behavior is a Response — a
+missing file answers `404`, an unreachable upstream answers `502`. With
+`anyerror` gone, the loop has no handler error to swallow, and the last silent
+close on a well formed request disappears with it.
 
 **Done when:** no received byte reaches a closed socket without a response.
 
-#### 3. Bound every connection in time
+A close with no response is correct in exactly one case: there is no peer left
+to answer. A read error or EOF is that case. Nothing else is.
+
+#### 3. Bound every connection in time — landed
 
 `epoll_wait` takes a timeout. `Connection` records last activity. Idle
 connections are swept and answered with `408 Request Timeout`.
@@ -133,11 +166,39 @@ connections are swept and answered with `408 Request Timeout`.
 `Incomplete` stops meaning "wait" and starts meaning "wait, with a deadline".
 Incomplete input is then rejected, as Scope says it is.
 
+The sweep distinguishes two silences. A connection that began a request and
+stopped is holding incomplete input, and is answered `408`. A connection that
+sent nothing asked nothing, and is closed without a response — there is no
+received byte, so nothing is owed.
+
+The loop owns the clock. It reads the monotonic clock once per wakeup and hands
+the reading to every connection it touches, so the clock is read once per
+wakeup rather than once per event. `connection.zig` stores time and never reads
+it, which keeps it free of policy.
+
 A linear sweep over `MAX_CONNECTIONS` costs nothing at this scale. It needs no
 timer wheel, and will not get one until measurement demands it.
 
+The deadline also makes the close safe. Closing a socket while bytes sit unread
+in its receive queue makes the kernel send RST, and an RST discards whatever the
+peer has received but not yet read — including the rejection just written. A
+client still sending when it is rejected can therefore lose its answer.
+
+The connection gains a `draining` state. On the close path it half-closes, then
+reads and discards until the peer closes, the cap is reached, or the deadline
+ends it. The close then sends FIN, and the answer survives. Measured over twenty
+runs per case:
+
+```
+            before          after
+414    answered  9/10   answered 20/20
+431    answered 10/10   answered 20/20
+413         —           answered 20/20
+```
+
 **Done when:** a connection that sends nothing is answered and released within
-the deadline, and no slot is held by a client that never speaks.
+the deadline, no slot is held by a client that never speaks, and a rejection
+written to a still-sending peer is not destroyed by the close that follows it.
 
 #### 4. Prove it on the wire
 

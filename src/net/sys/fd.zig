@@ -20,6 +20,11 @@ pub fn close(fd: posix.fd_t) void {
     posix.close(fd);
 }
 
+/// Half-close: send FIN, keep receiving.
+pub fn shutdownWrite(fd: posix.fd_t) void {
+    posix.shutdown(fd, .send) catch {};
+}
+
 pub fn read(fd: posix.fd_t, buf: []u8) !usize {
     return posix.read(fd, buf);
 }

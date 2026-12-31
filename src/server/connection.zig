@@ -18,6 +18,7 @@ pub const State = enum {
     reading,
     writing,
     sending_file,
+    draining,
 };
 
 // =============================================================================
@@ -101,10 +102,17 @@ pub const Connection = struct {
     requests_served: usize,
     write_armed: bool,
 
+    /// Monotonic milliseconds of the last event on this connection.
+    /// The loop owns the clock; the connection only stores what it is told.
+    last_active: u64,
+
+    /// Bytes read and discarded while draining.
+    drained: usize,
+
     out: Outgoing,
     file: FileSend,
 
-    pub fn init(fd: i32) Connection {
+    pub fn init(fd: i32, now: u64) Connection {
         return .{
             .fd = fd,
             .state = .reading,
@@ -113,6 +121,8 @@ pub const Connection = struct {
             .keep_alive = true,
             .requests_served = 0,
             .write_armed = false,
+            .last_active = now,
+            .drained = 0,
             .out = .{},
             .file = .{},
         };
@@ -123,17 +133,59 @@ pub const Connection = struct {
         self.file.close();
         self.read_pos = 0;
         self.write_armed = false;
+        self.drained = 0;
         self.out.reset();
         self.state = .reading;
     }
 
+    pub fn touch(self: *Connection, now: u64) void {
+        self.last_active = now;
+    }
+
+    /// Milliseconds since the last event. Saturates rather than wrapping:
+    /// the clock is monotonic, so a negative difference cannot occur.
+    pub fn idleFor(self: *const Connection, now: u64) u64 {
+        return now -| self.last_active;
+    }
+
+    /// Has this connection received any byte of the current request?
+    /// Nothing received means nothing was asked, and nothing is owed.
+    pub fn received(self: *const Connection) bool {
+        return self.read_pos > 0;
+    }
+
+    /// No room remains in the read buffer.
+    /// A message that is not complete here can never complete.
+    pub fn atCapacity(self: *const Connection) bool {
+        return self.read_pos >= self.read_buf.len;
+    }
+
     pub fn read(self: *Connection) !usize {
-        if (self.read_pos >= self.read_buf.len) {
+        if (self.atCapacity()) {
             return error.BufferFull;
         }
 
         const n = try sys_fd.read(self.fd, self.read_buf[self.read_pos..]);
         self.read_pos += n;
+        return n;
+    }
+
+    /// Half-close, then read and discard whatever is still arriving.
+    ///
+    /// Closing a socket with bytes unread in its receive queue makes the
+    /// kernel send RST, and an RST discards what the peer has received but not
+    /// yet read -- including the response just written. Draining first lets
+    /// the close send FIN, so the answer survives.
+    pub fn startDrain(self: *Connection) void {
+        sys_fd.shutdownWrite(self.fd);
+        self.drained = 0;
+        self.state = .draining;
+    }
+
+    /// Read and discard. Returns 0 when the peer has closed its own side.
+    pub fn drain(self: *Connection) !usize {
+        const n = try sys_fd.read(self.fd, &self.read_buf);
+        self.drained += n;
         return n;
     }
 
@@ -204,7 +256,7 @@ pub const Connection = struct {
 const testing = @import("std").testing;
 
 test "init: default state is reading" {
-    const conn = Connection.init(42);
+    const conn = Connection.init(42, 0);
     try testing.expectEqual(State.reading, conn.state);
     try testing.expectEqual(@as(i32, 42), conn.fd);
     try testing.expectEqual(@as(usize, 0), conn.read_pos);
@@ -213,7 +265,7 @@ test "init: default state is reading" {
 }
 
 test "buffer: returns read data" {
-    var conn = Connection.init(0);
+    var conn = Connection.init(0, 0);
     conn.read_buf[0] = 'H';
     conn.read_buf[1] = 'I';
     conn.read_pos = 2;
@@ -221,7 +273,7 @@ test "buffer: returns read data" {
 }
 
 test "buffer: empty when no data" {
-    var conn = Connection.init(0);
+    var conn = Connection.init(0, 0);
     try testing.expectEqualStrings("", conn.buffer());
 }
 
@@ -247,4 +299,33 @@ test "Outgoing: done when all sent" {
 
     out.body_pos = 5;
     try testing.expect(out.done());
+}
+
+test "atCapacity: full when read_pos reaches buffer length" {
+    var conn = Connection.init(0, 0);
+    try testing.expect(!conn.atCapacity());
+
+    conn.read_pos = conn.read_buf.len;
+    try testing.expect(conn.atCapacity());
+}
+
+test "idleFor: measures time since last event" {
+    var conn = Connection.init(0, 1000);
+    try testing.expectEqual(@as(u64, 500), conn.idleFor(1500));
+
+    conn.touch(1500);
+    try testing.expectEqual(@as(u64, 0), conn.idleFor(1500));
+}
+
+test "idleFor: saturates instead of wrapping" {
+    const conn = Connection.init(0, 1000);
+    try testing.expectEqual(@as(u64, 0), conn.idleFor(500));
+}
+
+test "received: true once a byte has arrived" {
+    var conn = Connection.init(0, 0);
+    try testing.expect(!conn.received());
+
+    conn.read_pos = 1;
+    try testing.expect(conn.received());
 }

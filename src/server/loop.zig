@@ -4,9 +4,10 @@
 // guarantees:
 //   - manages connection lifecycle
 //   - owns the connection table (mapped once at init)
-//   - dispatches parsed requests to gates and handler
+//   - dispatches parsed requests to the handler
 //   - defines event policy (IN | HUP | ERR)
-//   - defines timeout policy (blocking)
+//   - defines timeout policy (idle deadline, swept)
+//   - owns the clock: connections store time, they do not read it
 //
 // non-goals:
 //   - no parsing logic
@@ -23,28 +24,42 @@ const EPOLL = epoll.EPOLL;
 const Listener = @import("../net/listener.zig").Listener;
 const sys_fd = @import("../net/sys/fd.zig");
 const sys_mem = @import("../net/sys/mem.zig");
+const sys_time = @import("../net/sys/time.zig");
 
 const Connection = @import("connection.zig").Connection;
 const response_writer = @import("response_writer.zig");
 const parser = @import("../http/parser.zig");
 const response = @import("../http/response.zig");
+const rejection = @import("../http/rejection.zig");
 const handler = @import("../http/handler.zig");
-const gate = @import("../http/gate.zig");
 
 const Handler = handler.Handler;
 const Context = handler.Context;
 const Response = response.Response;
-const Gate = gate.Gate;
+const Status = response.Status;
 
 const MAX_EVENTS = 2048;
 const MAX_CONNECTIONS = 2048;
 const MAX_REQUESTS_PER_CONN = 800;
 
+/// How long a connection may go without an event before it is answered and
+/// released. A connection that is silent this long is not making progress.
+const IDLE_TIMEOUT_MS = 5000;
+
+/// How often the table is swept. Also the epoll timeout, so the loop wakes at
+/// least this often even with no traffic. A connection therefore lives at most
+/// IDLE_TIMEOUT_MS + SWEEP_INTERVAL_MS past its last event.
+const SWEEP_INTERVAL_MS = 1000;
+
+/// Upper bound on bytes read and discarded while draining. A peer that keeps
+/// sending past this has already received the response; the cap is there to
+/// stop it from holding a slot.
+const MAX_DRAIN_BYTES = 64 * 1024;
+
 pub const Loop = struct {
     epoll: Epoll,
     listener: *Listener,
     handler: Handler,
-    gates: []const Gate,
     ctx: Context,
 
     /// Connection slots. Mapped once at init, released at deinit.
@@ -54,7 +69,7 @@ pub const Loop = struct {
     const READ_EVENTS = EPOLL.IN | EPOLL.HUP | EPOLL.ERR;
     const WRITE_EVENTS = EPOLL.OUT | EPOLL.HUP | EPOLL.ERR;
 
-    pub fn init(listener: *Listener, gates: []const Gate, h: Handler, ctx: Context) !Loop {
+    pub fn init(listener: *Listener, h: Handler, ctx: Context) !Loop {
         // Slots start empty: anonymous pages are zero-filled, and zero is the
         // `null` representation of `?Connection` (see test below).
         // Left untouched so pages fault in as connections arrive.
@@ -70,7 +85,6 @@ pub const Loop = struct {
             .epoll = ep,
             .listener = listener,
             .handler = h,
-            .gates = gates,
             .ctx = ctx,
             .connections = connections,
         };
@@ -87,27 +101,33 @@ pub const Loop = struct {
         while (true) {
             const n = self.waitEvents(&events);
 
+            // One reading per wakeup. Every connection touched in this batch
+            // shares it, so the clock is read once, not once per event.
+            const now = sys_time.nowMs();
+
             for (events[0..n]) |ev| {
                 if (ev.data.fd == self.listener.fd) {
-                    self.accept();
+                    self.accept(now);
                 } else {
-                    self.handle(ev.data.fd);
+                    self.handle(ev.data.fd, now);
                 }
             }
+
+            self.sweep(now);
         }
     }
 
     fn waitEvents(self: *Loop, events: []Event) usize {
-        return self.epoll.wait(events, -1);
+        return self.epoll.wait(events, SWEEP_INTERVAL_MS);
     }
 
-    fn accept(self: *Loop) void {
+    fn accept(self: *Loop, now: u64) void {
         while (true) {
             const fd = self.listener.accept() catch return;
             if (fd == null) return;
 
             if (self.findSlot()) |slot| {
-                slot.* = Connection.init(fd.?);
+                slot.* = Connection.init(fd.?, now);
                 self.epoll.add(fd.?, READ_EVENTS) catch {
                     sys_fd.close(fd.?);
                     slot.* = null;
@@ -118,38 +138,64 @@ pub const Loop = struct {
         }
     }
 
-    fn handle(self: *Loop, fd: i32) void {
+    fn handle(self: *Loop, fd: i32, now: u64) void {
         const conn = self.findConnection(fd) orelse return;
+        conn.touch(now);
 
         switch (conn.state) {
             .reading => self.handleRead(conn),
             .writing => self.handleWrite(conn),
             .sending_file => self.handleSendFile(conn),
+            .draining => self.handleDrain(conn),
+        }
+    }
+
+    /// Answer or release every connection past its deadline.
+    ///
+    /// Linear over the table. At this scale that costs nothing, and it needs no
+    /// timer wheel until measurement says otherwise.
+    fn sweep(self: *Loop, now: u64) void {
+        for (self.connections) |*slot| {
+            const conn = if (slot.*) |*c| c else continue;
+            if (conn.idleFor(now) < IDLE_TIMEOUT_MS) continue;
+
+            // A request was begun and never finished. Incomplete input is
+            // rejected, so the wait ends with an answer.
+            if (conn.state == .reading and conn.received()) {
+                self.reject(conn, .request_timeout);
+                continue;
+            }
+
+            // Nothing was asked, or the answer is already written and the peer
+            // has stopped responding. There is nothing left to say.
+            self.closeConnection(conn);
         }
     }
 
     fn handleRead(self: *Loop, conn: *Connection) void {
-        const n = conn.read() catch {
-            self.closeConnection(conn);
-            return;
+        // A read error leaves no peer to answer. Closing is the only outcome.
+        const n = conn.read() catch |err| switch (err) {
+            // Unreachable while the capacity check below answers first. Kept
+            // because a full buffer is answerable, and must never be a close.
+            error.BufferFull => return self.rejectOverflow(conn),
+            else => return self.closeConnection(conn),
         };
 
+        // Peer is gone.
         if (n == 0) {
             self.closeConnection(conn);
             return;
         }
 
-        const req = parser.parse(conn.buffer()) catch |err| switch (err) {
-            error.Incomplete => return,
-            else => {
-                self.sendError(conn);
+        const req = parser.parse(conn.buffer()) catch |err| {
+            if (rejection.statusOf(err)) |status| {
+                self.reject(conn, status);
                 return;
-            },
-        };
+            }
 
-        // gates: pass or reject
-        gate.apply(self.gates, req) catch {
-            self.sendError(conn);
+            // Incomplete, not invalid. With no room left it can never
+            // complete, so the buffer is answered now rather than waited on.
+            if (conn.atCapacity()) self.rejectOverflow(conn);
             return;
         };
 
@@ -161,10 +207,7 @@ pub const Loop = struct {
             true;
         conn.requests_served += 1;
 
-        const res = self.handler(&self.ctx, req, conn.scratch()) catch {
-            self.closeConnection(conn);
-            return;
-        };
+        const res = self.handler(&self.ctx, req, conn.scratch());
 
         self.sendResponse(conn, res);
     }
@@ -223,14 +266,38 @@ pub const Loop = struct {
     }
 
     fn finishResponse(self: *Loop, conn: *Connection) void {
-        if (conn.keep_alive and conn.requests_served < MAX_REQUESTS_PER_CONN) {
-            self.armRead(conn) catch {
-                self.closeConnection(conn);
-                return;
-            };
-            conn.reset();
-        } else {
+        self.armRead(conn) catch {
             self.closeConnection(conn);
+            return;
+        };
+
+        if (conn.keep_alive and conn.requests_served < MAX_REQUESTS_PER_CONN) {
+            conn.reset();
+            return;
+        }
+
+        // The response is written and the connection ends. Drain before
+        // closing so the answer is not destroyed by the close itself.
+        conn.startDrain();
+        self.handleDrain(conn);
+    }
+
+    /// Read and discard until the peer closes, the cap is reached, or nothing
+    /// more has arrived. The deadline bounds the wait in every case.
+    fn handleDrain(self: *Loop, conn: *Connection) void {
+        while (true) {
+            const n = conn.drain() catch |err| switch (err) {
+                // Nothing more has arrived yet. The sweep ends this if the
+                // peer never speaks again.
+                error.WouldBlock => return,
+                else => return self.closeConnection(conn),
+            };
+
+            // The peer closed its side: its receive queue is settled and the
+            // close below sends no RST.
+            if (n == 0) return self.closeConnection(conn);
+
+            if (conn.drained >= MAX_DRAIN_BYTES) return self.closeConnection(conn);
         }
     }
 
@@ -256,9 +323,16 @@ pub const Loop = struct {
         conn.write_armed = false;
     }
 
-    fn sendError(self: *Loop, conn: *Connection) void {
-        conn.keep_alive = false; // Always close on error
-        self.sendResponse(conn, response.bad_request);
+    /// Answer a rejection, then close. A rejected message ends the connection:
+    /// the stream cannot be resynchronized without guessing where it resumes.
+    fn reject(self: *Loop, conn: *Connection, status: Status) void {
+        conn.keep_alive = false;
+        self.sendResponse(conn, response.reject(status));
+    }
+
+    /// Answer a buffer that filled without completing a message.
+    fn rejectOverflow(self: *Loop, conn: *Connection) void {
+        self.reject(conn, rejection.statusOfOverflow(parser.overflow(conn.buffer())));
     }
 
     fn closeConnection(self: *Loop, conn: *Connection) void {
