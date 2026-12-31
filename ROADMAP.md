@@ -1,0 +1,186 @@
+# Roadmap
+
+A version is not a feature count.  
+A version is a property that becomes true, and stays true.
+
+Fragile is a specification. The implementation is that specification in
+executable form. A version lands when the two can be shown to be the same
+object.
+
+No dates. A version lands when its property holds.
+
+This document defines one landing point. What follows it is a sketch, not a
+promise. Fragile does not reserve boundaries it cannot defend today.
+
+## v0.1 — The rejection is total
+
+> Every byte sequence that enters Fragile ends, in bounded time,
+> with exactly one defined response.
+
+No feature is added in v0.1. Only totality.
+
+The Philosophy already claims this:
+
+> Invalid input is rejected. Ambiguity is not resolved.
+
+The implementation does not yet satisfy it. Three gaps remain.
+
+| gap | today | required |
+| --- | --- | --- |
+| oversized request | TCP close, no response | defined status, then close |
+| idle connection | waits forever | bounded, then `408` |
+| rejection reason | eleven reasons become `400` | one status per reason |
+
+A silent close is not a rejection.  
+It cannot be distinguished from a crash.
+
+An unbounded wait is not a rejection.  
+It is the last undefined state in the lifecycle.
+
+One status for eleven reasons is not a specification.  
+It is a shrug.
+
+### The chain of totality
+
+```mermaid
+flowchart LR
+    B[bytes] --> P[parser]
+    P -->|Error| J[rejection]
+    J -->|Status| S[serializeHeader]
+    S --> W[bytes]
+```
+
+Every arrow is an exhaustive `switch` with no `else`.
+
+A new rejection reason cannot reach the wire undefined.  
+It cannot compile until it is named at every link.
+
+Drift between specification and implementation is not prevented by discipline.
+It is prevented by the build.
+
+### Steps
+
+Each step is independently landable, in order.
+
+#### 0. Remove speculative boundaries
+
+Delete `src/payload/` and `src/http/gate.zig`.  
+`Loop` and `Worker` drop the `gates` parameter.  
+Update Scope and Structure in `README.md`.
+
+`payload/` promises content interpretation that Scope declares out of scope.
+`error.NotImplemented` is an undefined boundary in a tree that claims nothing is
+implicit.
+
+`gate.zig` has no caller. `main.zig` passes `&.{}`. Rejection lives in the
+parser, and will live there for as long as the scope is RFC 9112. A boundary
+with no tenant grows with features by definition.
+
+Both return when a real tenant exists. Until then, git remembers them.
+
+**Done when:** every file under `src/` is reachable from `main.zig` and defines
+behavior that exists.
+
+#### 1. Name every rejection
+
+Add `src/http/rejection.zig`: the rejection table, `parser.Error → Status`.  
+Extend `status.zig` and the templates in `response.zig`.  
+`Loop.sendError` takes the error and answers with its status.
+
+| reason | status |
+| --- | --- |
+| `InvalidRequestLine` | 400 Bad Request |
+| `InvalidPath` | 400 Bad Request |
+| `InvalidHeader` | 400 Bad Request |
+| `InvalidContentLength` | 400 Bad Request |
+| `MissingHost` | 400 Bad Request |
+| `DuplicateHost` | 400 Bad Request |
+| `DuplicateContentLength` | 400 Bad Request |
+| `ObsoleteLineFolding` | 400 Bad Request |
+| `InvalidMethod` | 501 Not Implemented |
+| `TransferEncodingNotSupported` | 501 Not Implemented |
+| `InvalidProtocol` | 505 HTTP Version Not Supported |
+| `Incomplete` | not an error — see step 3 |
+
+`HTTP/1.0` answers `505`, not `400`. The request is well formed. The version is
+refused.
+
+An unrecognized method token answers `501`. A recognized method with no handler
+answers `405`. The distinction is the specification.
+
+**Done when:** `parser.Error` has no variant without a status, and the mapping
+compiles without `else`.
+
+#### 2. Answer oversized input
+
+`Connection.read` reports overflow by kind instead of a single `BufferFull`:
+
+| condition | status |
+| --- | --- |
+| request line unterminated at capacity | 414 URI Too Long |
+| header block unterminated at capacity | 431 Request Header Fields Too Large |
+| `Content-Length` exceeds capacity | 413 Content Too Large |
+
+The response is written, then the connection closes.
+
+**Done when:** no received byte reaches a closed socket without a response.
+
+#### 3. Bound every connection in time
+
+`epoll_wait` takes a timeout. `Connection` records last activity. Idle
+connections are swept and answered with `408 Request Timeout`.
+
+`Incomplete` stops meaning "wait" and starts meaning "wait, with a deadline".
+Incomplete input is then rejected, as Scope says it is.
+
+A linear sweep over `MAX_CONNECTIONS` costs nothing at this scale. It needs no
+timer wheel, and will not get one until measurement demands it.
+
+**Done when:** a connection that sends nothing is answered and released within
+the deadline, and no slot is held by a client that never speaks.
+
+#### 4. Prove it on the wire
+
+`smoke.sh` covers every variant of `parser.Error` and every `Status`.
+
+Unit tests define the accepted syntax. Smoke tests define the answer. v0.1
+claims a property about bytes on a socket, so the proof belongs on the socket.
+
+**Done when:** every rejection reason and every status appears in `smoke.sh`.
+
+### Not in v0.1
+
+- Request bodies delivered to handlers
+- Content interpretation (JSON, form, multipart)
+- Routing beyond method dispatch
+- Chunked transfer encoding
+- TLS, HTTP/2, caching
+- Performance work
+
+Performance is not a goal. It is a consequence of the bound.
+
+## After v0.1
+
+The next question is the body.
+
+The parser already produces `Request.body` and `Request.content_length`. No
+handler consumes them. `POST` answers `405` because nothing is defined for it,
+which is correct, not incomplete.
+
+When a handler needs a body, `gate.zig` returns with its first real tenant —
+policy above syntax, such as a size limit — and `payload/` returns with an
+implementation rather than a stub. Scope changes first, in writing. Then the
+boundary. Then the code.
+
+Not before.
+
+## Invariants
+
+Every version preserves these. A change that breaks one is a different project.
+
+- No libc. The boundary is the kernel.
+- No allocation per connection or per request. The bound is declared at startup.
+- Workers share no state. No locks.
+- The handler boundary is `Handler(Request) → Response`, and it is pure.
+- Parsing is a pure function over bytes. No I/O, no ambiguity resolution.
+- Nothing is implicit. If the structure is not defined, it is rejected.
