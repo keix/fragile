@@ -163,6 +163,7 @@ src/
     worker.zig           -- forks workers, monitors children
     loop.zig             -- drives epoll loop, defines policy
     connection.zig       -- holds connection state and buffers
+    connection_driver.zig -- advances connection state, reports intent
   http/
     parser.zig           -- protocol dispatch facade
     request.zig          -- defines HTTP request structures
