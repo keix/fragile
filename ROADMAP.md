@@ -9,8 +9,9 @@ object.
 
 No dates. A version lands when its property holds.
 
-This document defines one landing point. What follows it is a sketch, not a
-promise. Fragile does not reserve boundaries it cannot defend today.
+This document records what has landed and defines the next landing point. One at
+a time. What follows that one is a sketch, not a promise: Fragile does not
+reserve boundaries it cannot defend today.
 
 ## v0.1 — The rejection is total — landed
 
@@ -247,17 +248,148 @@ this step it was strict only in the tests.
 
 Performance is not a goal. It is a consequence of the bound.
 
-## After v0.1
+## v0.2 — The answer is defined
 
-The next question is the body.
+> Every byte Fragile serves is accompanied by a declaration of what it is.
+> A representation whose type cannot be declared is not served.
 
-The parser already produces `Request.body` and `Request.content_length`. No
-handler consumes them. `POST` answers `405` because nothing is defined for it,
+v0.1 made Fragile strict about what it receives. v0.2 makes it strict about what
+it sends.
+
+Three requests, for an HTML document, a stylesheet and an image, are answered
+with byte-identical headers:
+
+```
+HTTP/1.1 200 OK          HTTP/1.1 200 OK          HTTP/1.1 200 OK
+Content-Length: 213      Content-Length: 18       Content-Length: 100
+Connection: close        Connection: close        Connection: close
+```
+
+No `Content-Type`. No `Date`.
+
+The Philosophy opens by refusing what this requires:
+
+> Most servers are permissive.  
+> They accept garbage, guess intent, and recover from ambiguity.
+
+Fragile hands over bytes and says nothing about them, so the client must inspect
+them to find out. The ambiguity is not resolved — it is delegated, and the
+delegate is asked to be permissive on Fragile's behalf.
+
+`Date` is the same shape of problem from the other side. RFC 9110 §6.6.1 makes it
+a MUST for an origin server with a clock, in every 2xx and 4xx. Fragile rejects a
+request for a missing `Host` while omitting a required field of its own. That is
+not strict. It is demanding.
+
+### Steps
+
+Each step is independently landable, in order.
+
+#### 0. Admit the two clauses, in writing
+
+Scope says RFC 9110 is out of scope. `Content-Type` and `Date` are RFC 9110. The
+document changes before the code does, and it names what it admits:
+
+> RFC 9110 is out of scope except where the wire requires it of an origin
+> server: `Date` (§6.6.1) and `Content-Type` (§8.3). Nothing else.
+
+The exception is a closed list, not a direction of travel.
+
+**Done when:** Scope names exactly which parts of RFC 9110 are in scope, and the
+list is closed.
+
+#### 1. Name every representation
+
+`src/http/media.zig`: extension → media type, as an exhaustive `switch` over a
+declared set. The chain v0.1 built gains one more link, and a type that is not
+named cannot reach the wire.
+
+The set is closed. It grows by decision, not by default:
+
+| extension | media type |
+| --- | --- |
+| `.html` | `text/html; charset=utf-8` |
+| `.css` | `text/css; charset=utf-8` |
+| `.js` | `text/javascript; charset=utf-8` |
+| `.json` | `application/json` |
+| `.txt` | `text/plain; charset=utf-8` |
+| `.svg` | `image/svg+xml` |
+| `.png` | `image/png` |
+| `.jpeg`, `.jpg` | `image/jpeg` |
+| `.ico` | `image/x-icon` |
+| `.woff2` | `font/woff2` |
+
+The charset is declared, not detected. Fragile does not read a file to find out
+what it is; the declaration is a constraint on the document root, and a document
+root that violates it is misconfigured, not misread.
+
+**A file whose type is not named is not served.** It answers `404`: the document
+root is not a filesystem, it is a set of declared representations, and a file
+Fragile cannot name is not among them. This is the decided behavior — an
+undeclared extension disappears from the server until its type is declared.
+
+`Response` gains the type, and gains it by construction. `reject(status)` builds
+an answer with no body and no type; a second constructor builds a representation
+and cannot be called without one. Two constructors, each total, so no 200 can be
+assembled untyped.
+
+**Done when:** no `200` leaves without a `Content-Type`, and a file whose
+extension is not in the table is not served.
+
+#### 2. Say when
+
+`net/sys/time.zig` gains the wall clock; `http/date.zig` formats an IMF-fixdate
+from it. Pure function, fixed width, no allocation — a civil-date conversion and
+a weekday, both arithmetic.
+
+Every response carries it, rejections included: §6.6.1 says 2xx **and** 4xx, and
+Fragile's answers are all one or the other.
+
+The clock is read once per wakeup already. Whether the formatted string is also
+cached per second is a question for measurement, not for now.
+
+**Done when:** every response carries a `Date`, and the formatting is tested
+against known timestamps.
+
+#### 3. Prove it on the wire
+
+Every declared media type is served and checked in `smoke.sh`, an undeclared
+extension is shown to answer `404`, and `Date` is shown present on both a `200`
+and a `400`.
+
+The coverage check grows a third claim: every entry in the media table appears in
+`smoke.sh`, checked against the source the way the statuses and reasons already
+are. A type added without a wire test does not pass quietly.
+
+**Done when:** every media type in the table is proven on a socket, and the
+coverage check fails naming any that is not.
+
+### Not in v0.2
+
+- Request bodies delivered to handlers
+- Content negotiation (`Accept`, `Vary`)
+- Conditional requests and caching (RFC 9111)
+- `ETag`, `Last-Modified`
+- Any further part of RFC 9110
+
+## After v0.2
+
+Two questions are waiting, in this order.
+
+**The bound has never been measured.** `MAX_CONNECTIONS` is 2048 and no run has
+ever filled it. `findConnection` scans the table for every event, comparing each
+slot's descriptor, when the descriptor is already an index. A declared bound that
+has not been reached is a claim, not a property — and `wrk` has been in the flake
+since the beginning without a single recorded number.
+
+**Then the body.** The parser already produces `Request.body` and
+`Request.content_length`, and no handler consumes them. That stays correct until
+a handler needs one: delivering bodies to handlers that may not interpret them
+would rebuild the boundary step 0 removed, this time with the body as its
+tenantless occupant. `POST` answers `405` because nothing is defined for it,
 which is correct, not incomplete.
 
-When a handler needs a body, `gate.zig` returns with its first real tenant —
-policy above syntax, such as a size limit — and `payload/` returns with an
-implementation rather than a stub. Scope changes first, in writing. Then the
+When a handler does need a body, Scope changes first, in writing. Then the
 boundary. Then the code.
 
 Not before.
