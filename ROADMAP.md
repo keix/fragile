@@ -12,24 +12,24 @@ No dates. A version lands when its property holds.
 This document defines one landing point. What follows it is a sketch, not a
 promise. Fragile does not reserve boundaries it cannot defend today.
 
-## v0.1 — The rejection is total
+## v0.1 — The rejection is total — landed
 
 > Every byte sequence that enters Fragile ends, in bounded time,
 > with exactly one defined response.
 
 No feature is added in v0.1. Only totality.
 
-The Philosophy already claims this:
+The Philosophy already claimed this:
 
 > Invalid input is rejected. Ambiguity is not resolved.
 
-The implementation does not yet satisfy it. Three gaps remain.
+The implementation did not satisfy it. Three gaps, all now closed.
 
-| gap | today | required |
+| gap | before | now |
 | --- | --- | --- |
-| oversized request | TCP close, no response | defined status, then close |
+| oversized request | TCP close, no response | `414` / `431` / `413`, then close |
 | idle connection | waits forever | bounded, then `408` |
-| rejection reason | eleven reasons become `400` | one status per reason |
+| rejection reason | eleven reasons became `400` | one status per reason |
 
 A silent close is not a rejection.  
 It cannot be distinguished from a crash.
@@ -200,12 +200,39 @@ runs per case:
 the deadline, no slot is held by a client that never speaks, and a rejection
 written to a still-sending peer is not destroyed by the close that follows it.
 
-#### 4. Prove it on the wire
+#### 4. Prove it on the wire — landed
 
 `smoke.sh` covers every variant of `parser.Error` and every `Status`.
 
 Unit tests define the accepted syntax. Smoke tests define the answer. v0.1
 claims a property about bytes on a socket, so the proof belongs on the socket.
+
+The coverage claim is itself checked. `smoke.sh` reads the `Status` enum and the
+`Error` set out of the source and fails, naming what is missing, if either
+contains something no wire test exercises. A status added without a wire test
+does not pass quietly.
+
+Writing the proof is what found the last two holes, which is the argument for
+putting this step last and not skipping it:
+
+**`InvalidRequestLine` could not be produced.** `parse` searched for the request
+line terminator inside a slice that always contains it, because the header
+terminator had already been found. The variant was removed, and the search
+rewritten so the impossible branch does not exist rather than being asserted:
+
+```zig
+const line_end = std.mem.indexOf(u8, buf[0..header_end], "\r\n") orelse header_end;
+```
+
+**`InvalidHeader` could not be produced either, and that one was a real defect.**
+`parseHeaderLine` defined field syntax in seven tests, and `parse` never called
+it. `findHeader` skipped malformed fields instead of rejecting them, so
+`GET / HTTP/1.1` with `X Bad: v`, or a control character in a field value, was
+answered `200`. A malformed `Host` was rejected only by accident, as
+`MissingHost`, because the broken line could not be found.
+
+`parse` now validates every field. Scope says header parsing is strict; until
+this step it was strict only in the tests.
 
 **Done when:** every rejection reason and every status appears in `smoke.sh`.
 
