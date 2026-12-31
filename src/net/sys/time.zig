@@ -12,7 +12,8 @@
 //   - no formatting
 
 const std = @import("std");
-const posix = std.posix;
+const linux = std.os.linux;
+const errno = @import("errno.zig");
 
 /// Milliseconds on a monotonic clock.
 ///
@@ -21,7 +22,8 @@ const posix = std.posix;
 pub fn nowMs() u64 {
     // CLOCK_MONOTONIC is always present on Linux. EINVAL is the only
     // documented failure, and it cannot apply to a constant clock id.
-    const ts = posix.clock_gettime(.MONOTONIC) catch unreachable;
+    var ts: linux.timespec = undefined;
+    errno.expect(linux.clock_gettime(.MONOTONIC, &ts)) catch unreachable;
 
     const sec: u64 = @intCast(ts.sec);
     const nsec: u64 = @intCast(ts.nsec);
@@ -43,8 +45,12 @@ test "nowMs: does not move backward" {
 }
 
 test "nowMs: advances" {
-    const a = nowMs();
-    std.Thread.sleep(2 * std.time.ns_per_ms);
+    const start = nowMs();
 
-    try testing.expect(nowMs() > a);
+    // Spin rather than sleep: sleeping now takes an Io, and the wait is a
+    // single millisecond. Bounded, so a stuck clock fails instead of hanging.
+    var spins: usize = 0;
+    while (nowMs() == start and spins < 1 << 30) : (spins += 1) {}
+
+    try testing.expect(nowMs() > start);
 }

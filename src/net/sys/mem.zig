@@ -30,7 +30,7 @@ pub fn mapSlice(comptime T: type, count: usize) ![]T {
     const bytes = try posix.mmap(
         null,
         count * @sizeOf(T),
-        posix.PROT.READ | posix.PROT.WRITE,
+        .{ .READ = true, .WRITE = true },
         .{ .TYPE = .PRIVATE, .ANONYMOUS = true },
         -1,
         0,

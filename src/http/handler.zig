@@ -17,7 +17,12 @@ pub const Response = @import("response.zig").Response;
 const Method = @import("request.zig").Method;
 
 /// Capabilities passed to handler. No IO. No behavior.
-pub const Context = struct {};
+///
+/// `root` is the directory files are served from. Read once at startup and
+/// handed down, so a request never consults the environment.
+pub const Context = struct {
+    root: []const u8 = "./public",
+};
 
 /// Handler boundary. Pure function.
 /// All extensions (proxy, app, thread pool) go through here.

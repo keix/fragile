@@ -15,7 +15,7 @@
   in {
     devShells.${system}.default = pkgs.mkShell {
       buildInputs = [
-        pkgs.zig_0_15   # Zig 0.15.x fixed
+        pkgs.zig_0_17   # Zig 0.17.x fixed
         pkgs.wrk        # load testing
         pkgs.netcat     # raw TCP (nc)
         pkgs.jq         # JSON / log processing

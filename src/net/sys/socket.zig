@@ -10,30 +10,33 @@
 //   - no default flags
 
 const std = @import("std");
-const posix = std.posix;
+const linux = std.os.linux;
+const errno = @import("errno.zig");
 
-pub const AF = posix.AF;
-pub const SOCK = posix.SOCK;
-pub const SOL = posix.SOL;
-pub const SO = posix.SO;
-pub const sockaddr = posix.sockaddr;
+pub const AF = linux.AF;
+pub const SOCK = linux.SOCK;
+pub const SOL = linux.SOL;
+pub const SO = linux.SO;
+pub const sockaddr = linux.sockaddr;
+pub const socklen_t = linux.socklen_t;
+pub const fd_t = linux.fd_t;
 
-pub fn socket(domain: u32, sock_type: u32, protocol: u32) !posix.fd_t {
-    return posix.socket(domain, sock_type, protocol);
+pub fn socket(domain: u32, sock_type: u32, protocol: u32) !fd_t {
+    return errno.checkFd(linux.socket(domain, sock_type, protocol));
 }
 
-pub fn bind(fd: posix.fd_t, addr: *const posix.sockaddr, len: posix.socklen_t) !void {
-    return posix.bind(fd, addr, len);
+pub fn bind(fd: fd_t, addr: *const sockaddr, len: socklen_t) !void {
+    return errno.expect(linux.bind(fd, addr, len));
 }
 
-pub fn listen(fd: posix.fd_t, backlog: u31) !void {
-    return posix.listen(fd, backlog);
+pub fn listen(fd: fd_t, backlog: u31) !void {
+    return errno.expect(linux.listen(fd, backlog));
 }
 
-pub fn accept(fd: posix.fd_t, flags: u32) !posix.fd_t {
-    return posix.accept(fd, null, null, flags);
+pub fn accept(fd: fd_t, flags: u32) !fd_t {
+    return errno.checkFd(linux.accept4(fd, null, null, flags));
 }
 
-pub fn setsockopt(fd: posix.fd_t, level: i32, optname: u32, optval: []const u8) !void {
-    return posix.setsockopt(fd, level, optname, optval);
+pub fn setsockopt(fd: fd_t, level: i32, optname: u32, optval: []const u8) !void {
+    return errno.expect(linux.setsockopt(fd, level, optname, optval.ptr, @intCast(optval.len)));
 }

@@ -73,8 +73,8 @@ pub fn statusOfOverflow(err: Overflow) Status {
 const testing = @import("std").testing;
 
 test "rejection: every reason is named" {
-    inline for (@typeInfo(Error).error_set.?) |e| {
-        const err = @field(Error, e.name);
+    inline for (@typeInfo(Error).error_set.error_names.?) |name| {
+        const err = @field(Error, name);
 
         if (err == error.Incomplete) {
             try testing.expect(statusOf(err) == null);
@@ -107,8 +107,8 @@ test "rejection: incomplete is not a rejection" {
 }
 
 test "rejection: every overflow is named" {
-    inline for (@typeInfo(Overflow).error_set.?) |e| {
-        const err = @field(Overflow, e.name);
+    inline for (@typeInfo(Overflow).error_set.error_names.?) |name| {
+        const err = @field(Overflow, name);
         _ = statusOfOverflow(err);
     }
 }

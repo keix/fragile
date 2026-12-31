@@ -19,14 +19,16 @@ const handler = @import("../http/handler.zig");
 pub const Worker = struct {
     listener: *Listener,
     handler: handler.Handler,
+    ctx: handler.Context,
     num_workers: usize,
     children: [16]process.pid_t,
     child_count: usize,
 
-    pub fn init(listener: *Listener, h: handler.Handler, num_workers: usize) Worker {
+    pub fn init(listener: *Listener, h: handler.Handler, ctx: handler.Context, num_workers: usize) Worker {
         return .{
             .listener = listener,
             .handler = h,
+            .ctx = ctx,
             .num_workers = @min(num_workers, 16),
             .children = undefined,
             .child_count = 0,
@@ -37,7 +39,7 @@ pub const Worker = struct {
     /// Returns only in parent after all children exit.
     pub fn run(self: *Worker) !void {
         // Install SIGCHLD handler in parent
-        try installSigchldHandler();
+        installSigchldHandler();
 
         // Fork workers
         for (0..self.num_workers) |_| {
@@ -58,7 +60,7 @@ pub const Worker = struct {
     }
 
     fn runWorker(self: *Worker) noreturn {
-        var loop = Loop.init(self.listener, self.handler, .{}) catch {
+        var loop = Loop.init(self.listener, self.handler, self.ctx) catch {
             std.process.exit(1);
         };
         defer loop.deinit();
@@ -85,16 +87,16 @@ pub const Worker = struct {
     }
 };
 
-fn installSigchldHandler() !void {
+fn installSigchldHandler() void {
     const act = process.Sigaction{
         .handler = .{ .handler = handleSigchld },
         .mask = process.sigemptyset(),
         .flags = process.SA.RESTART | process.SA.NOCLDSTOP,
     };
-    try process.sigaction(process.SIG.CHLD, &act, null);
+    process.sigaction(.CHLD, &act, null);
 }
 
-fn handleSigchld(_: c_int) callconv(.c) void {
+fn handleSigchld(_: process.SIG) callconv(.c) void {
     // Do nothing here. waitChildren handles reaping.
     // This handler exists only to interrupt blocking waitpid with EINTR.
 }
