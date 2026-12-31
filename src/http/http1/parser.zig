@@ -236,8 +236,8 @@ fn isPrintableAscii(s: []const u8) bool {
     return true;
 }
 
-/// Parse single header line (exported for gate use)
-pub fn parseHeaderLine(line: []const u8) Error!Header {
+/// Parse single header line. Its tests define header field syntax.
+fn parseHeaderLine(line: []const u8) Error!Header {
     const colon = std.mem.indexOf(u8, line, ":") orelse
         return error.InvalidHeader;
 

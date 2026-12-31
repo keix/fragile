@@ -116,9 +116,7 @@ flowchart LR
     A[bytes] --> B[parser]
     B -->|valid| C[Request]
     B -->|invalid| D[close]
-    C --> E[gate]
-    E -->|pass| F[handler]
-    E -->|reject| D
+    C --> F[handler]
     F --> G[Response]
     G --> H[bytes]
 ```
@@ -166,15 +164,12 @@ src/
     response.zig         -- defines Response and serializes to bytes
     status.zig           -- protocol data (200, 400, 404...)
     handler.zig          -- defines Handler boundary
-    gate.zig             -- pass or reject decisions
     http1/
       parser.zig         -- HTTP/1.1 parsing logic
-  payload/
-    payload.zig          -- payload type definition (stub)
-    json.zig             -- JSON parsing (stub)
-    form.zig             -- form-urlencoded parsing (stub)
-    multipart.zig        -- multipart/form-data parsing (stub)
 ```
+
+Every file is reachable from `main.zig` and defines behavior that exists.  
+Nothing is reserved for later.
 
 ### Execution Model
 Fragile uses a multi-process architecture.

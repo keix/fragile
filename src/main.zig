@@ -17,7 +17,7 @@ pub fn main() !void {
     var listener = try Listener.init(8080);
     defer listener.deinit();
 
-    var worker = Worker.init(&listener, &.{}, handler.dispatch, NUM_WORKERS);
+    var worker = Worker.init(&listener, handler.dispatch, NUM_WORKERS);
     try worker.run();
 }
 

@@ -62,7 +62,7 @@ It is prevented by the build.
 
 Each step is independently landable, in order.
 
-#### 0. Remove speculative boundaries
+#### 0. Remove speculative boundaries — landed
 
 Delete `src/payload/` and `src/http/gate.zig`.  
 `Loop` and `Worker` drop the `gates` parameter.  
@@ -75,6 +75,9 @@ implicit.
 `gate.zig` has no caller. `main.zig` passes `&.{}`. Rejection lives in the
 parser, and will live there for as long as the scope is RFC 9112. A boundary
 with no tenant grows with features by definition.
+
+`parseHeaderLine` was exported for the gate alone. It becomes private, and its
+tests keep defining header field syntax.
 
 Both return when a real tenant exists. Until then, git remembers them.
 

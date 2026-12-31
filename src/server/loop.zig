@@ -4,7 +4,7 @@
 // guarantees:
 //   - manages connection lifecycle
 //   - owns the connection table (mapped once at init)
-//   - dispatches parsed requests to gates and handler
+//   - dispatches parsed requests to the handler
 //   - defines event policy (IN | HUP | ERR)
 //   - defines timeout policy (blocking)
 //
@@ -29,12 +29,10 @@ const response_writer = @import("response_writer.zig");
 const parser = @import("../http/parser.zig");
 const response = @import("../http/response.zig");
 const handler = @import("../http/handler.zig");
-const gate = @import("../http/gate.zig");
 
 const Handler = handler.Handler;
 const Context = handler.Context;
 const Response = response.Response;
-const Gate = gate.Gate;
 
 const MAX_EVENTS = 2048;
 const MAX_CONNECTIONS = 2048;
@@ -44,7 +42,6 @@ pub const Loop = struct {
     epoll: Epoll,
     listener: *Listener,
     handler: Handler,
-    gates: []const Gate,
     ctx: Context,
 
     /// Connection slots. Mapped once at init, released at deinit.
@@ -54,7 +51,7 @@ pub const Loop = struct {
     const READ_EVENTS = EPOLL.IN | EPOLL.HUP | EPOLL.ERR;
     const WRITE_EVENTS = EPOLL.OUT | EPOLL.HUP | EPOLL.ERR;
 
-    pub fn init(listener: *Listener, gates: []const Gate, h: Handler, ctx: Context) !Loop {
+    pub fn init(listener: *Listener, h: Handler, ctx: Context) !Loop {
         // Slots start empty: anonymous pages are zero-filled, and zero is the
         // `null` representation of `?Connection` (see test below).
         // Left untouched so pages fault in as connections arrive.
@@ -70,7 +67,6 @@ pub const Loop = struct {
             .epoll = ep,
             .listener = listener,
             .handler = h,
-            .gates = gates,
             .ctx = ctx,
             .connections = connections,
         };
@@ -145,12 +141,6 @@ pub const Loop = struct {
                 self.sendError(conn);
                 return;
             },
-        };
-
-        // gates: pass or reject
-        gate.apply(self.gates, req) catch {
-            self.sendError(conn);
-            return;
         };
 
         // Update keep-alive state (HTTP/1.1 defaults to keep-alive)

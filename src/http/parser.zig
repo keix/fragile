@@ -11,7 +11,6 @@
 pub const http1 = @import("http1/parser.zig");
 
 pub const parse = http1.parse;
-pub const parseHeaderLine = http1.parseHeaderLine;
 pub const findHeader = http1.findHeader;
 
 pub const Request = http1.Request;
