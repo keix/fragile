@@ -32,7 +32,6 @@ pub fn statusOf(err: Error) ?Status {
         error.Incomplete => null,
 
         // Malformed message syntax.
-        error.InvalidRequestLine,
         error.InvalidPath,
         error.InvalidHeader,
         error.InvalidContentLength,

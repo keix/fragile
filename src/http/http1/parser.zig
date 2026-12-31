@@ -28,7 +28,6 @@ pub const Error = error{
     InvalidMethod,
     InvalidPath,
     InvalidProtocol,
-    InvalidRequestLine,
     InvalidHeader,
     InvalidContentLength,
     MissingHost,
@@ -73,9 +72,10 @@ pub fn parse(buf: []const u8) Error!Request {
 
     const body_start = header_end + 4;
 
-    // Parse request line (search up to header_end + 2 to include first \r\n)
-    const line_end = std.mem.indexOf(u8, buf[0 .. header_end + 2], "\r\n") orelse
-        return error.InvalidRequestLine;
+    // The request line ends at the first \r\n, or at the header terminator
+    // when the message carries no fields. It cannot be absent: the terminator
+    // was already found, so there is nothing to reject here.
+    const line_end = std.mem.indexOf(u8, buf[0..header_end], "\r\n") orelse header_end;
 
     const method = parseMethod(buf[0..line_end]) orelse
         return error.InvalidMethod;
@@ -92,6 +92,16 @@ pub fn parse(buf: []const u8) Error!Request {
     else
         "";
 
+    // Reject obsolete line folding (lines starting with SP or HTAB).
+    // Checked before field syntax: a folded line is not a malformed field,
+    // it is a construction this version of the protocol removed.
+    if (hasLineFolding(headers_buf))
+        return error.ObsoleteLineFolding;
+
+    // Every field must be well formed. This precedes the checks below so that
+    // a malformed Host is reported as a malformed field, not as a missing one.
+    try validateHeaders(headers_buf);
+
     // Host: required, no duplicates
     if (countHeader(headers_buf, "Host") > 1)
         return error.DuplicateHost;
@@ -107,10 +117,6 @@ pub fn parse(buf: []const u8) Error!Request {
     // Transfer-Encoding: not supported
     if (findHeader(headers_buf, "Transfer-Encoding") != null)
         return error.TransferEncodingNotSupported;
-
-    // Reject obsolete line folding (lines starting with SP or HTAB)
-    if (hasLineFolding(headers_buf))
-        return error.ObsoleteLineFolding;
 
     // Reject body without Content-Length
     if (buf.len > body_start and content_length == null)
@@ -263,7 +269,21 @@ fn isPrintableAscii(s: []const u8) bool {
     return true;
 }
 
-/// Parse single header line. Its tests define header field syntax.
+/// Every field in the block must parse. Rejects; does not skip.
+///
+/// Without this, a malformed field was simply not found by findHeader, and a
+/// request carrying one was answered 200. The syntax below was defined by its
+/// tests and enforced on nothing.
+fn validateHeaders(headers: []const u8) Error!void {
+    var iter = std.mem.splitSequence(u8, headers, "\r\n");
+
+    while (iter.next()) |line| {
+        if (line.len == 0) continue;
+        _ = try parseHeaderLine(line);
+    }
+}
+
+/// Parse single header line. Defines header field syntax.
 fn parseHeaderLine(line: []const u8) Error!Header {
     const colon = std.mem.indexOf(u8, line, ":") orelse
         return error.InvalidHeader;
@@ -500,17 +520,42 @@ test "path: accept all visible ASCII" {
 
 // -- Header Field Validation --
 
+// A malformed field is rejected as malformed. These answered MissingHost until
+// parse validated the field block: findHeader skipped the broken line, and the
+// Host simply appeared to be absent.
+
 test "header: field-name reject space" {
-    // Space in field-name should cause Host to not be found
-    try testing.expectError(error.MissingHost, parse("GET / HTTP/1.1\r\nHo st: x\r\n\r\n"));
+    try testing.expectError(error.InvalidHeader, parse("GET / HTTP/1.1\r\nHo st: x\r\n\r\n"));
 }
 
 test "header: field-name reject control char" {
-    try testing.expectError(error.MissingHost, parse("GET / HTTP/1.1\r\nHos\x00t: x\r\n\r\n"));
+    try testing.expectError(error.InvalidHeader, parse("GET / HTTP/1.1\r\nHos\x00t: x\r\n\r\n"));
 }
 
 test "header: field-value reject control char" {
-    try testing.expectError(error.MissingHost, parse("GET / HTTP/1.1\r\nHost: x\x00y\r\n\r\n"));
+    try testing.expectError(error.InvalidHeader, parse("GET / HTTP/1.1\r\nHost: x\x00y\r\n\r\n"));
+}
+
+test "header: reject malformed field beside a valid Host" {
+    // The request that was answered 200: Host is present and well formed, so
+    // nothing downstream had any reason to object.
+    try testing.expectError(
+        error.InvalidHeader,
+        parse("GET / HTTP/1.1\r\nHost: x\r\nX Bad: v\r\n\r\n"),
+    );
+}
+
+test "header: reject field with no space after colon" {
+    try testing.expectError(
+        error.InvalidHeader,
+        parse("GET / HTTP/1.1\r\nHost: x\r\nX-Bad:v\r\n\r\n"),
+    );
+}
+
+test "header: accept request with no fields at all" {
+    // line_end falls on the header terminator. Host is then missing, which is
+    // the only thing wrong with it.
+    try testing.expectError(error.MissingHost, parse("GET / HTTP/1.1\r\n\r\n"));
 }
 
 test "header: field-value accept space" {

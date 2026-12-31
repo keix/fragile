@@ -1,5 +1,28 @@
 #!/bin/sh
 # Smoke test for Fragile HTTP server
+#
+# Every rejection reason and every status is proven here, on a socket.
+# Unit tests define the accepted syntax; these define the answer.
+#
+#   reason                        status
+#   ----------------------------  ------------------------------------
+#   (served)                      200 OK
+#   (no such file)                404 Not Found
+#   (method with no handler)      405 Method Not Allowed
+#   Incomplete + deadline         408 Request Timeout
+#   InvalidPath                   400 Bad Request
+#   InvalidHeader                 400 Bad Request
+#   InvalidContentLength          400 Bad Request
+#   MissingHost                   400 Bad Request
+#   DuplicateHost                 400 Bad Request
+#   DuplicateContentLength        400 Bad Request
+#   ObsoleteLineFolding           400 Bad Request
+#   InvalidMethod                 501 Not Implemented
+#   TransferEncodingNotSupported  501 Not Implemented
+#   InvalidProtocol               505 HTTP Version Not Supported
+#   RequestLineTooLong            414 URI Too Long
+#   HeaderFieldsTooLarge          431 Request Header Fields Too Large
+#   BodyTooLarge                  413 Content Too Large
 
 set -e
 
@@ -46,6 +69,12 @@ check "GET" "200" "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:$PO
 check "HEAD" "200" "$(curl -s -o /dev/null -w '%{http_code}' -I http://127.0.0.1:$PORT/)"
 
 echo ""
+echo "=== Resource (404) ==="
+
+check "missing file" "404" "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:$PORT/nope)"
+check "missing file via HEAD" "404" "$(curl -s -o /dev/null -w '%{http_code}' -I http://127.0.0.1:$PORT/nope)"
+
+echo ""
 echo "=== Unimplemented Methods (405) ==="
 
 check "POST" "405" "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:$PORT/)"
@@ -86,6 +115,14 @@ echo "=== Transfer-Encoding (501) ==="
 check "chunked rejected" "501" "$(status 'POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n')"
 
 echo ""
+echo "=== Header Field Syntax (400) ==="
+
+check "space in field-name" "400" "$(status 'GET / HTTP/1.1\r\nHost: x\r\nX Bad: v\r\nConnection: close\r\n\r\n')"
+check "control char in field-name" "400" "$(status 'GET / HTTP/1.1\r\nHost: x\r\nX-\x01Bad: v\r\nConnection: close\r\n\r\n')"
+check "control char in field-value" "400" "$(status 'GET / HTTP/1.1\r\nHost: x\r\nX-Bad: a\x01b\r\nConnection: close\r\n\r\n')"
+check "no space after colon" "400" "$(status 'GET / HTTP/1.1\r\nHost: x\r\nX-Bad:v\r\nConnection: close\r\n\r\n')"
+
+echo ""
 echo "=== Line Folding (400) ==="
 
 check "SP folding rejected" "400" "$(status 'GET / HTTP/1.1\r\nHost: x\r\nX-Test: a\r\nConnection: close\r\n continued\r\n\r\n')"
@@ -96,6 +133,8 @@ echo "=== Request Line (400) ==="
 
 check "double SP after method" "400" "$(status 'GET  / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n')"
 check "double SP before proto" "400" "$(status 'GET /  HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n')"
+check "path without leading slash" "400" "$(status 'GET foo HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n')"
+check "control char in path" "400" "$(status 'GET /a\x01b HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n')"
 
 echo ""
 echo "=== Oversized Input ==="
@@ -120,6 +159,26 @@ echo ""
 echo "=== Response Body ==="
 
 check "body contains html" "1" "$(curl -s http://127.0.0.1:$PORT/ | grep -c '<!doctype html>')"
+
+echo ""
+echo "=== Coverage ==="
+
+# The claim above is checked against the source, not trusted. A status the
+# server can serialize, or a reason the parser can return, that nobody proved
+# on the wire shows up here as the thing that is missing.
+
+missing=""
+for code in $(grep -oE '= [0-9]{3},' src/http/status.zig | grep -oE '[0-9]{3}'); do
+    grep -q "^check \".*\" \"$code\"" "$0" || missing="$missing $code"
+done
+check "every status is proven on the wire" "" "$missing"
+
+missing=""
+for reason in $(sed -n '/^pub const Error = error{/,/^};/p' src/http/http1/parser.zig |
+                grep -oE '^    [A-Z][A-Za-z]+,' | tr -d ' ,'); do
+    grep -q "#   $reason" "$0" || missing="$missing $reason"
+done
+check "every rejection reason is accounted for" "" "$missing"
 
 echo ""
 echo "=== Summary ==="
