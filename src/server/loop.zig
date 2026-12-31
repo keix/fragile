@@ -28,6 +28,7 @@ const sys_time = @import("../net/sys/time.zig");
 
 const Connection = @import("connection.zig").Connection;
 const response_writer = @import("response_writer.zig");
+const driver = @import("connection_driver.zig");
 const parser = @import("../http/parser.zig");
 const response = @import("../http/response.zig");
 const rejection = @import("../http/rejection.zig");
@@ -144,8 +145,7 @@ pub const Loop = struct {
 
         switch (conn.state) {
             .reading => self.handleRead(conn),
-            .writing => self.handleWrite(conn),
-            .sending_file => self.handleSendFile(conn),
+            .writing, .sending_file => self.handleWritable(conn),
             .draining => self.handleDrain(conn),
         }
     }
@@ -212,11 +212,15 @@ pub const Loop = struct {
         self.sendResponse(conn, res);
     }
 
-    fn handleWrite(self: *Loop, conn: *Connection) void {
+    fn handleWritable(self: *Loop, conn: *Connection) void {
         while (true) {
-            const before_header = conn.out.header_pos;
-            const before_body = conn.out.body_pos;
-            const done = conn.writev() catch |err| switch (err) {
+            const result = switch (conn.state) {
+                .writing => driver.driveWrite(conn),
+                .sending_file => driver.driveSendFile(conn),
+                .reading, .draining => unreachable,
+            };
+
+            const step = result catch |err| switch (err) {
                 error.WouldBlock => {
                     self.armWrite(conn);
                     return;
@@ -227,57 +231,34 @@ pub const Loop = struct {
                 },
             };
 
-            if (!done and conn.out.header_pos == before_header and conn.out.body_pos == before_body) {
-                self.closeConnection(conn);
-                return;
-            }
-
-            if (!done) continue;
-
-            if (conn.hasFileBody()) {
-                conn.state = .sending_file;
-                self.handleSendFile(conn);
-            } else {
-                self.finishResponse(conn);
-            }
-            return;
-        }
-    }
-
-    fn handleSendFile(self: *Loop, conn: *Connection) void {
-        while (true) {
-            const done = conn.sendFile() catch |err| switch (err) {
-                error.WouldBlock => {
-                    self.armWrite(conn);
+            switch (step) {
+                .again => continue,
+                .rearm_read => {
+                    self.armRead(conn) catch {
+                        self.closeConnection(conn);
+                        return;
+                    };
                     return;
                 },
-                else => {
-                    self.closeConnection(conn);
+                .close => {
+                    self.endConnection(conn);
                     return;
                 },
-            };
-
-            if (done) {
-                conn.file.close();
-                self.finishResponse(conn);
-                return;
             }
         }
     }
 
-    fn finishResponse(self: *Loop, conn: *Connection) void {
+    /// The response is written and the connection ends. Draining comes first,
+    /// so the answer is not destroyed by the close itself. The driver reports
+    /// only the intent to close; what closing costs is the loop's business.
+    fn endConnection(self: *Loop, conn: *Connection) void {
+        // Draining reads, so the connection must be armed for input even
+        // though nothing more will be answered on it.
         self.armRead(conn) catch {
             self.closeConnection(conn);
             return;
         };
 
-        if (conn.keep_alive and conn.requests_served < MAX_REQUESTS_PER_CONN) {
-            conn.reset();
-            return;
-        }
-
-        // The response is written and the connection ends. Drain before
-        // closing so the answer is not destroyed by the close itself.
         conn.startDrain();
         self.handleDrain(conn);
     }
@@ -302,10 +283,12 @@ pub const Loop = struct {
     }
 
     fn sendResponse(self: *Loop, conn: *Connection, res: Response) void {
-        const close = !conn.keep_alive or conn.requests_served >= MAX_REQUESTS_PER_CONN;
-        response_writer.prepare(conn, res, close);
+        if (conn.requests_served >= MAX_REQUESTS_PER_CONN) {
+            conn.keep_alive = false;
+        }
+        response_writer.prepare(conn, res, !conn.keep_alive);
         conn.state = .writing;
-        self.handleWrite(conn);
+        self.handleWritable(conn);
     }
 
     fn armWrite(self: *Loop, conn: *Connection) void {
