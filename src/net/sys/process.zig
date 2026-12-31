@@ -10,19 +10,35 @@
 
 const std = @import("std");
 const posix = std.posix;
+const linux = std.os.linux;
+const errno = @import("errno.zig");
 
-pub const pid_t = posix.pid_t;
+pub const pid_t = linux.pid_t;
+
+pub const WaitResult = struct {
+    pid: pid_t,
+    status: u32,
+};
 
 pub fn fork() !pid_t {
-    return posix.fork();
+    return @intCast(try errno.check(linux.fork()));
 }
 
-pub fn waitpid(pid: pid_t, flags: u32) !posix.WaitPidResult {
-    return posix.waitpid(pid, flags);
+pub fn waitpid(pid: pid_t, flags: u32) !WaitResult {
+    var status: i32 = undefined;
+
+    const rc = try errno.check(linux.waitpid(pid, &status, flags));
+
+    return .{
+        .pid = @intCast(rc),
+        .status = @bitCast(status),
+    };
 }
 
-pub const WNOHANG = posix.W.NOHANG;
+pub const WNOHANG = linux.W.NOHANG;
 
+// Signal disposition is still a posix-level concept: Sigaction carries a
+// handler pointer and a mask, not a raw register.
 pub const Sigaction = posix.Sigaction;
 pub const sigset_t = posix.sigset_t;
 pub const SIG = posix.SIG;
@@ -32,6 +48,8 @@ pub fn sigemptyset() sigset_t {
     return posix.sigemptyset();
 }
 
-pub fn sigaction(sig: u6, act: ?*const Sigaction, oact: ?*Sigaction) !void {
-    return posix.sigaction(sig, act, oact);
+/// Returns void: an invalid signal number is a programming error, and the
+/// kernel has no other way to fail here.
+pub fn sigaction(sig: SIG, act: ?*const Sigaction, oact: ?*Sigaction) void {
+    posix.sigaction(sig, act, oact);
 }

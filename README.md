@@ -20,7 +20,7 @@ Fragile accepts bytes. It defines boundaries. It rejects ambiguity.
 At the lowest layer, everything looks fragile. That is why nothing breaks.
 
 ## Requirements
-- Zig 0.15.2
+- Zig 0.17.1
 - Linux (epoll; Tested with Gentoo 6.12.21)
 
 Fragile runs with Zig alone. No additional tools are required.  
@@ -157,8 +157,9 @@ src/
   main.zig               -- wires all layers
   net/
     sys/
+      errno.zig          -- syscall error convention
       epoll.zig          -- syscall remap (epoll)
-      fd.zig             -- syscall remap (read/write/close/writev)
+      fd.zig             -- syscall remap (open/read/write/writev/statx)
       socket.zig         -- syscall remap (socket/bind/listen/accept)
       process.zig        -- syscall remap (fork/waitpid/sigaction)
       mem.zig            -- syscall remap (mmap/munmap)
@@ -182,6 +183,11 @@ src/
 
 Every file is reachable from `main.zig` and defines behavior that exists.  
 Nothing is reserved for later.
+
+`net/sys/` calls `std.os.linux` directly. Not `std.posix`, which is a
+portability layer: the boundary is this kernel, named as such. Each call is one
+syscall, and `errno.zig` holds the convention they share — negative is an error,
+nothing else is.
 
 ### Execution Model
 Fragile uses a multi-process architecture.
@@ -256,6 +262,10 @@ Handler(Request) → Response
 All extensions are implemented as handlers.
 
 A handler cannot fail. Failure is behavior, and behavior is a Response.
+
+Handlers receive capabilities, never ambient state. The document root arrives as
+a parameter to `main`, is read once, and is carried in `Context`. No request
+consults the environment.
 
 Modules are independent. Modules do not share state.  
 Allocation, if any, is explicit and local. The core flow is fixed.

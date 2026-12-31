@@ -10,55 +10,69 @@
 //   - no interpretation
 
 const std = @import("std");
-const posix = std.posix;
+const linux = std.os.linux;
+const errno = @import("errno.zig");
 
-pub fn open(path: []const u8) !posix.fd_t {
-    return posix.open(path, .{ .ACCMODE = .RDONLY }, 0);
+pub const fd_t = linux.fd_t;
+pub const iovec_const = std.posix.iovec_const;
+
+pub fn open(path: []const u8) !fd_t {
+    var buf: [std.fs.max_path_bytes]u8 = undefined;
+    if (path.len >= buf.len) return error.NameTooLong;
+
+    @memcpy(buf[0..path.len], path);
+    buf[path.len] = 0;
+
+    return errno.checkFd(linux.open(buf[0..path.len :0], .{ .ACCMODE = .RDONLY }, 0));
 }
 
-pub fn close(fd: posix.fd_t) void {
-    posix.close(fd);
+pub fn close(fd: fd_t) void {
+    _ = linux.close(fd);
 }
 
 /// Half-close: send FIN, keep receiving.
-pub fn shutdownWrite(fd: posix.fd_t) void {
-    posix.shutdown(fd, .send) catch {};
+pub fn shutdownWrite(fd: fd_t) void {
+    _ = linux.shutdown(fd, linux.SHUT.WR);
 }
 
-pub fn read(fd: posix.fd_t, buf: []u8) !usize {
-    return posix.read(fd, buf);
+pub fn read(fd: fd_t, buf: []u8) !usize {
+    return errno.check(linux.read(fd, buf.ptr, buf.len));
 }
 
-pub fn write(fd: posix.fd_t, buf: []const u8) !usize {
-    return posix.write(fd, buf);
+pub fn write(fd: fd_t, buf: []const u8) !usize {
+    return errno.check(linux.write(fd, buf.ptr, buf.len));
 }
 
-pub fn writev(fd: posix.fd_t, iovecs: []const posix.iovec_const) !usize {
-    return posix.writev(fd, iovecs);
+pub fn writev(fd: fd_t, iovecs: []const iovec_const) !usize {
+    return errno.check(linux.writev(fd, iovecs.ptr, @intCast(iovecs.len)));
 }
 
-pub fn sendfile(out_fd: posix.fd_t, in_fd: posix.fd_t, offset: *usize, count: usize) !usize {
+pub fn sendfile(out_fd: fd_t, in_fd: fd_t, offset: *usize, count: usize) !usize {
     var off: i64 = @intCast(offset.*);
-    const rc = std.os.linux.sendfile(out_fd, in_fd, &off, count);
-    return switch (std.posix.errno(rc)) {
-        .SUCCESS => blk: {
-            if (rc == 0 and count != 0) return error.UnexpectedEof;
-            offset.* = @intCast(off);
-            break :blk rc;
-        },
-        .AGAIN => error.WouldBlock,
-        .BADF => error.BadFd,
-        .FAULT => unreachable,
-        .INVAL => error.Invalid,
-        .IO => error.IoError,
-        .NOMEM => error.OutOfMemory,
-        .OVERFLOW => error.Overflow,
-        .SPIPE => error.Invalid,
-        else => error.Unexpected,
-    };
+
+    const n = try errno.check(linux.sendfile(out_fd, in_fd, &off, count));
+    if (n == 0 and count != 0) return error.UnexpectedEof;
+
+    offset.* = @intCast(off);
+    return n;
 }
 
-pub fn size(fd_: posix.fd_t) !usize {
-    const stat = try posix.fstat(fd_);
-    return @intCast(stat.size);
+/// File size of an open fd.
+///
+/// fstat is no longer exposed; statx answers the same question, and asks for
+/// only the one field this layer needs.
+pub fn size(fd: fd_t) !usize {
+    var st: linux.Statx = undefined;
+
+    try errno.expect(linux.statx(
+        fd,
+        "",
+        linux.AT.EMPTY_PATH,
+        .{ .SIZE = true },
+        &st,
+    ));
+
+    if (!st.mask.SIZE) return error.Unexpected;
+
+    return @intCast(st.size);
 }
