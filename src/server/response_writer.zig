@@ -25,8 +25,7 @@ pub fn prepare(conn: *Connection, res: Response, conn_close: bool) void {
     std.debug.assert(!conn.file.active());
 
     conn.out.header_len = response.serializeHeader(
-        res.status,
-        res.content_length,
+        res,
         &conn.out.header_buf,
         conn_close,
     );

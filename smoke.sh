@@ -75,6 +75,22 @@ check "missing file" "404" "$(curl -s -o /dev/null -w '%{http_code}' http://127.
 check "missing file via HEAD" "404" "$(curl -s -o /dev/null -w '%{http_code}' -I http://127.0.0.1:$PORT/nope)"
 
 echo ""
+echo "=== Representation ==="
+
+# A file whose type cannot be named is not a representation this server holds.
+# It answers 404 even though it is on disk.
+echo "x" > public/smoke.unknown
+echo "x" > public/smoke-noext
+
+check "html declares its type" "text/html; charset=utf-8" "$(curl -s -o /dev/null -w '%{content_type}' http://127.0.0.1:$PORT/)"
+check "HEAD declares it too" "text/html; charset=utf-8" "$(curl -s -o /dev/null -w '%{content_type}' -I http://127.0.0.1:$PORT/)"
+check "unnamed extension not served" "404" "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:$PORT/smoke.unknown)"
+check "no extension not served" "404" "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:$PORT/smoke-noext)"
+check "rejection declares no type" "" "$(curl -s -o /dev/null -w '%{content_type}' http://127.0.0.1:$PORT/nope)"
+
+rm -f public/smoke.unknown public/smoke-noext
+
+echo ""
 echo "=== Unimplemented Methods (405) ==="
 
 check "POST" "405" "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:$PORT/)"
