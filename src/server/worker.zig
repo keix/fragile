@@ -23,11 +23,7 @@ pub const Worker = struct {
     children: [16]process.pid_t,
     child_count: usize,
 
-    pub fn init(
-        listener: *Listener,
-        h: handler.Handler,
-        num_workers: usize,
-    ) Worker {
+    pub fn init(listener: *Listener, h: handler.Handler, num_workers: usize) Worker {
         return .{
             .listener = listener,
             .handler = h,
