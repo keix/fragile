@@ -96,8 +96,4 @@ fn mapRequestPath(path: []const u8, path_buf: *[256]u8) ?[]const u8 {
     return result;
 }
 
-const not_found: Response = .{
-    .status = .not_found,
-    .body = .{ .slice = "" },
-    .content_length = 0,
-};
+const not_found: Response = @import("../response.zig").reject(.not_found);

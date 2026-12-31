@@ -163,6 +163,7 @@ src/
     request.zig          -- defines HTTP request structures
     response.zig         -- defines Response and serializes to bytes
     status.zig           -- protocol data (200, 400, 404...)
+    rejection.zig        -- maps rejection reason to status
     handler.zig          -- defines Handler boundary
     http1/
       parser.zig         -- HTTP/1.1 parsing logic

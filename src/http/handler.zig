@@ -47,11 +47,7 @@ pub fn dispatch(ctx: *Context, req: Request, scratch: []u8) anyerror!Response {
     return handler(ctx, req, scratch);
 }
 
-const method_not_allowed: Response = .{
-    .status = .method_not_allowed,
-    .body = .{ .slice = "" },
-    .content_length = 0,
-};
+const method_not_allowed: Response = @import("response.zig").reject(.method_not_allowed);
 
 // =============================================================================
 // Dispatch Table

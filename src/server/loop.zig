@@ -28,11 +28,13 @@ const Connection = @import("connection.zig").Connection;
 const response_writer = @import("response_writer.zig");
 const parser = @import("../http/parser.zig");
 const response = @import("../http/response.zig");
+const rejection = @import("../http/rejection.zig");
 const handler = @import("../http/handler.zig");
 
 const Handler = handler.Handler;
 const Context = handler.Context;
 const Response = response.Response;
+const Status = response.Status;
 
 const MAX_EVENTS = 2048;
 const MAX_CONNECTIONS = 2048;
@@ -135,12 +137,11 @@ pub const Loop = struct {
             return;
         }
 
-        const req = parser.parse(conn.buffer()) catch |err| switch (err) {
-            error.Incomplete => return,
-            else => {
-                self.sendError(conn);
-                return;
-            },
+        const req = parser.parse(conn.buffer()) catch |err| {
+            // No status: the message is incomplete, not invalid. Keep reading.
+            const status = rejection.statusOf(err) orelse return;
+            self.reject(conn, status);
+            return;
         };
 
         // Update keep-alive state (HTTP/1.1 defaults to keep-alive)
@@ -246,9 +247,11 @@ pub const Loop = struct {
         conn.write_armed = false;
     }
 
-    fn sendError(self: *Loop, conn: *Connection) void {
-        conn.keep_alive = false; // Always close on error
-        self.sendResponse(conn, response.bad_request);
+    /// Answer a rejection, then close. A rejected message ends the connection:
+    /// the stream cannot be resynchronized without guessing where it resumes.
+    fn reject(self: *Loop, conn: *Connection, status: Status) void {
+        conn.keep_alive = false;
+        self.sendResponse(conn, response.reject(status));
     }
 
     fn closeConnection(self: *Loop, conn: *Connection) void {

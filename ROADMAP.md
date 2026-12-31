@@ -84,11 +84,11 @@ Both return when a real tenant exists. Until then, git remembers them.
 **Done when:** every file under `src/` is reachable from `main.zig` and defines
 behavior that exists.
 
-#### 1. Name every rejection
+#### 1. Name every rejection — landed
 
 Add `src/http/rejection.zig`: the rejection table, `parser.Error → Status`.  
 Extend `status.zig` and the templates in `response.zig`.  
-`Loop.sendError` takes the error and answers with its status.
+`Loop.sendError` becomes `Loop.reject`, and answers with the named status.
 
 | reason | status |
 | --- | --- |
@@ -103,13 +103,21 @@ Extend `status.zig` and the templates in `response.zig`.
 | `InvalidMethod` | 501 Not Implemented |
 | `TransferEncodingNotSupported` | 501 Not Implemented |
 | `InvalidProtocol` | 505 HTTP Version Not Supported |
-| `Incomplete` | not an error — see step 3 |
+| `Incomplete` | none — not a rejection |
+
+`statusOf` returns `?Status`. `null` says the message is incomplete, not
+invalid, and more bytes may complete it. The loop acts on the absence of a
+status and no longer names a single protocol error of its own. Step 3 bounds how
+long that absence may last.
 
 `HTTP/1.0` answers `505`, not `400`. The request is well formed. The version is
 refused.
 
 An unrecognized method token answers `501`. A recognized method with no handler
 answers `405`. The distinction is the specification.
+
+A rejection carries no body. The status line states the reason, and
+`Content-Length: 0` leaves nothing to interpret.
 
 **Done when:** `parser.Error` has no variant without a status, and the mapping
 compiles without `else`.
