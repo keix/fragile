@@ -57,6 +57,11 @@ zig build test --summary all
 
 These tests define the accepted syntax and rejection rules.
 
+Unit tests define what is accepted. Smoke tests define the answer. Every status
+the server can serialize, and every reason the parser can return, is exercised
+on a socket — and `smoke.sh` checks that claim against the source rather than
+asserting it.
+
 ## Specification
 HTTP is a contract over bytes.  
 It defines how text is structured, not how it is interpreted.
