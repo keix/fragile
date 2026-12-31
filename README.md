@@ -154,6 +154,7 @@ src/
       fd.zig             -- syscall remap (read/write/close/writev)
       socket.zig         -- syscall remap (socket/bind/listen/accept)
       process.zig        -- syscall remap (fork/waitpid/sigaction)
+      mem.zig            -- syscall remap (mmap/munmap)
     listener.zig         -- composes syscalls into listening socket
   server/
     worker.zig           -- forks workers, monitors children
@@ -186,6 +187,30 @@ No synchronization or locking is used.
 
 Load is distributed by the kernel using `SO_REUSEPORT`.  
 Each worker is a complete and isolated server instance.
+
+### Memory Model
+Memory is mapped once, at startup, by the worker that owns it.
+
+Each worker maps its connection table (`MAX_CONNECTIONS` slots) with `mmap` and
+releases it at shutdown. Nothing is allocated per connection or per request.
+
+Connection slots are not initialized. Anonymous pages are zero-filled by the
+kernel, and zero is the empty slot. Pages fault in as connections arrive, so an
+idle worker holds no buffers.
+
+Request and response buffers are fields of `Connection`:
+
+```
+read_buf    4 KiB    request bytes
+header_buf  1 KiB    serialized response header
+scratch     8 KiB    small response bodies
+```
+
+Bodies larger than `scratch` are not buffered. They are sent from their file
+descriptor with `sendfile`.
+
+There is no allocator. There is no heap. The bound is declared at startup, and
+the kernel is the only source of memory.
 
 ## Design
 No allocation in the HTTP core. Non-blocking I/O. Explicit state.

@@ -3,6 +3,7 @@
 //
 // guarantees:
 //   - manages connection lifecycle
+//   - owns the connection table (mapped once at init)
 //   - dispatches parsed requests to gates and handler
 //   - defines event policy (IN | HUP | ERR)
 //   - defines timeout policy (blocking)
@@ -10,6 +11,7 @@
 // non-goals:
 //   - no parsing logic
 //   - no response generation
+//   - no allocation per connection or per request
 
 const std = @import("std");
 
@@ -20,6 +22,7 @@ const EPOLL = epoll.EPOLL;
 
 const Listener = @import("../net/listener.zig").Listener;
 const sys_fd = @import("../net/sys/fd.zig");
+const sys_mem = @import("../net/sys/mem.zig");
 
 const Connection = @import("connection.zig").Connection;
 const response_writer = @import("response_writer.zig");
@@ -43,13 +46,24 @@ pub const Loop = struct {
     handler: Handler,
     gates: []const Gate,
     ctx: Context,
-    connections: [MAX_CONNECTIONS]?Connection,
+
+    /// Connection slots. Mapped once at init, released at deinit.
+    /// Not inline: the table is megabytes wide and must not live on the stack.
+    connections: []?Connection,
 
     const READ_EVENTS = EPOLL.IN | EPOLL.HUP | EPOLL.ERR;
     const WRITE_EVENTS = EPOLL.OUT | EPOLL.HUP | EPOLL.ERR;
 
     pub fn init(listener: *Listener, gates: []const Gate, h: Handler, ctx: Context) !Loop {
+        // Slots start empty: anonymous pages are zero-filled, and zero is the
+        // `null` representation of `?Connection` (see test below).
+        // Left untouched so pages fault in as connections arrive.
+        const connections = try sys_mem.mapSlice(?Connection, MAX_CONNECTIONS);
+        errdefer sys_mem.unmapSlice(?Connection, connections);
+
         var ep = try Epoll.init();
+        errdefer ep.deinit();
+
         try ep.add(listener.fd, READ_EVENTS);
 
         return .{
@@ -58,12 +72,13 @@ pub const Loop = struct {
             .handler = h,
             .gates = gates,
             .ctx = ctx,
-            .connections = [_]?Connection{null} ** MAX_CONNECTIONS,
+            .connections = connections,
         };
     }
 
     pub fn deinit(self: *Loop) void {
         self.epoll.deinit();
+        sys_mem.unmapSlice(?Connection, self.connections);
     }
 
     pub fn run(self: *Loop) void {
@@ -251,7 +266,7 @@ pub const Loop = struct {
         self.epoll.del(fd) catch {};
         conn.close();
 
-        for (&self.connections) |*slot| {
+        for (self.connections) |*slot| {
             if (slot.*) |*c| {
                 if (c.fd == fd) {
                     slot.* = null;
@@ -262,14 +277,14 @@ pub const Loop = struct {
     }
 
     fn findSlot(self: *Loop) ?*?Connection {
-        for (&self.connections) |*slot| {
+        for (self.connections) |*slot| {
             if (slot.* == null) return slot;
         }
         return null;
     }
 
     fn findConnection(self: *Loop, fd: i32) ?*Connection {
-        for (&self.connections) |*slot| {
+        for (self.connections) |*slot| {
             if (slot.*) |*conn| {
                 if (conn.fd == fd) return conn;
             }
@@ -277,3 +292,22 @@ pub const Loop = struct {
         return null;
     }
 };
+
+// =============================================================================
+// Tests
+// =============================================================================
+
+const testing = std.testing;
+
+test "connection table: fresh mapping reads as empty slots" {
+    // Loop.init relies on this: it maps the table and never initializes it,
+    // so an unfaulted slot must be observable as `null`.
+    const slots = try sys_mem.mapSlice(?Connection, 64);
+    defer sys_mem.unmapSlice(?Connection, slots);
+
+    for (slots) |slot| try testing.expect(slot == null);
+}
+
+test "connection table: does not live on the stack" {
+    try testing.expect(@sizeOf(Loop) < 1024);
+}
