@@ -28,4 +28,5 @@ test {
     _ = @import("server/connection.zig");
     _ = @import("server/loop.zig");
     _ = @import("net/sys/mem.zig");
+    _ = @import("net/sys/time.zig");
 }

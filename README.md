@@ -130,11 +130,15 @@ flowchart LR
 
     C -->|EPOLLIN| R[reading]
     R --> W[writing]
-    R -->|invalid| X[closing]
+    R -->|rejected| W
+    R -->|deadline| W
 
     W -->|keep-alive| R
-    W -->|close| X
+    W -->|close| D[draining]
+    D --> X[closing]
 ```
+
+Invalid input does not reach `closing` directly. It is answered first.
 
 No layer guesses intent.  
 No layer corrects invalid input.  
@@ -153,6 +157,7 @@ src/
       socket.zig         -- syscall remap (socket/bind/listen/accept)
       process.zig        -- syscall remap (fork/waitpid/sigaction)
       mem.zig            -- syscall remap (mmap/munmap)
+      time.zig           -- syscall remap (clock_gettime)
     listener.zig         -- composes syscalls into listening socket
   server/
     worker.zig           -- forks workers, monitors children
@@ -207,6 +212,28 @@ descriptor with `sendfile`.
 
 There is no allocator. There is no heap. The bound is declared at startup, and
 the kernel is the only source of memory.
+
+### Deadlines
+Waiting is bounded. A connection that stops making progress is answered and
+released.
+
+```
+IDLE_TIMEOUT_MS     5000    silence allowed before a connection is swept
+SWEEP_INTERVAL_MS   1000    epoll timeout, and how often the table is swept
+MAX_DRAIN_BYTES     64 KiB  discarded before a close gives up on draining
+```
+
+A request begun and never finished is incomplete input, and incomplete input is
+rejected: it is answered `408` rather than waited on. A connection that sent
+nothing asked nothing, and is closed without a response.
+
+The loop owns the clock. It reads the monotonic clock once per wakeup, and
+connections store the time they are given rather than reading it themselves.
+
+Before closing, a connection drains. Closing a socket with bytes still unread in
+its receive queue makes the kernel send RST, and an RST discards whatever the
+peer has received but not yet read -- including the answer. Draining lets the
+close send FIN instead, so the answer survives.
 
 ## Design
 No allocation in the HTTP core. Non-blocking I/O. Explicit state.

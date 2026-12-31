@@ -109,6 +109,14 @@ check "large header block" "431" "$(status "GET / HTTP/1.1\r\nHost: x\r\nX-Pad: 
 check "large body" "413" "$(status "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 99999\r\n\r\n$PAD")"
 
 echo ""
+echo "=== Deadline ==="
+
+# A request begun and never finished is incomplete input, and incomplete input
+# is rejected. A connection that asked for nothing is owed nothing.
+check "incomplete request" "408" "$(printf 'GET / HTTP/1.1\r\n' | nc -w10 127.0.0.1 $PORT 2>/dev/null | head -1 | sed -n 's/.*HTTP\/[0-9.]* \([0-9]*\).*/\1/p')"
+check "silent connection" "" "$(nc -w10 127.0.0.1 $PORT </dev/null 2>/dev/null)"
+
+echo ""
 echo "=== Response Body ==="
 
 check "body contains html" "1" "$(curl -s http://127.0.0.1:$PORT/ | grep -c '<!doctype html>')"
