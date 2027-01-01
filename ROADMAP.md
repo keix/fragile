@@ -601,7 +601,7 @@ That is the claim this version exists to restore, so it is checked on a socket.
 **Done when:** a pipelined request is answered in `smoke.sh`, and the suite fails
 if it stops being.
 
-#### 4. Close the deviations the freeze exposed
+#### 4. Close the deviations the freeze exposed — landed
 
 Freezing the vocabulary meant reading the document against RFC 9112 rather than
 against the code, and six places came back where they disagree. They are not
@@ -616,7 +616,7 @@ RFC 9112 calls well formed, which is the opposite of what Scope claims:
 | --- | --- | --- |
 | `Host:x` rejected -- OWS is optional | §5.2 | landed |
 | `Connection: keep-alive, close` ignored | §9.6 | landed |
-| absolute-form rejected, an explicit MUST | §3.2.2 | |
+| absolute-form rejected, an explicit MUST | §3.2.2 | landed |
 
 Two are Fragile being looser than the RFC, which is the same failure facing the
 other way:
@@ -642,6 +642,12 @@ mistake, in a different place, as treating a following request as a body.
 to process it, so that one is a deliberate narrowing rather than an oversight --
 but it was implicit, and a deliberate deviation that nobody wrote down is
 indistinguishable from an accidental one. Profile names it.
+
+Four more came out of writing the tests for the last of them, and they are
+closed with it: an origin-form whose query holds a URL, a query that did not end
+the authority, userinfo taken as part of the host, and a fragment served as part
+of a filename. The first was introduced by the fix itself, which is the argument
+for writing the tests before believing the change.
 
 **Done when:** no message RFC 9112 calls well formed is rejected, nothing it
 forbids is accepted, and every remaining divergence is a named decision in
