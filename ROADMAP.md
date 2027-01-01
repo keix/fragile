@@ -604,9 +604,9 @@ if it stops being.
 #### 4. Close the deviations the freeze exposed — landed
 
 Freezing the vocabulary meant reading the document against RFC 9112 rather than
-against the code, and six places came back where they disagree. They are not
+against the code, and seven places came back where they disagree. They are not
 framing, so they are not what this version is named after. They are closed here
-anyway: a release that tags a specification should not tag one with six known
+anyway: a release that tags a specification should not tag one with known
 deviations in it.
 
 Three of them are Fragile being wrong rather than strict. It rejects messages
@@ -618,13 +618,14 @@ RFC 9112 calls well formed, which is the opposite of what Scope claims:
 | `Connection: keep-alive, close` ignored | §9.6 | landed |
 | absolute-form rejected, an explicit MUST | §3.2.2 | landed |
 
-Two are Fragile being looser than the RFC, which is the same failure facing the
+Three are Fragile being looser than the RFC, which is the same failure facing the
 other way:
 
 | deviation | clause | status |
 | --- | --- | --- |
 | `Content-Length: +0` accepted; `1*DIGIT` | §6.2 | landed |
 | field-name accepts non-token characters | RFC 9110 §5.6.2 | landed |
+| a fragment in the request-target served as part of a filename | §3.2.2 | landed |
 
 And one is an answer of the wrong kind:
 
@@ -643,11 +644,26 @@ to process it, so that one is a deliberate narrowing rather than an oversight --
 but it was implicit, and a deliberate deviation that nobody wrote down is
 indistinguishable from an accidental one. Profile names it.
 
-Four more came out of writing the tests for the last of them, and they are
-closed with it: an origin-form whose query holds a URL, a query that did not end
-the authority, userinfo taken as part of the host, and a fragment served as part
-of a filename. The first was introduced by the fix itself, which is the argument
-for writing the tests before believing the change.
+The seventh was found last, while testing the sixth, and it had been there all
+along: `#` is visible ASCII, and the old path check asked for nothing more, so
+`/index.html#top` went looking for a file of that name.
+
+Three further defects came out of the same tests, and they are not deviations --
+they were in the code written to close the sixth, and none of them survived to a
+merge:
+
+- `/r?to=http://x/` answered `400`. The draft looked for `://` before the
+  leading slash, so an ordinary path was read as an absolute-form with the
+  scheme `/r?to=http`. A regression, introduced by the fix and caught by the
+  fix's own tests.
+- `http://h?q=1` gave a host of `h?q=1`. The authority ended at a slash and
+  nothing else.
+- `http://u@x/` took the userinfo as part of the host. The question could not
+  arise before, because the form was rejected outright.
+
+They are recorded because the distinction is worth keeping: a deviation is
+something the specification got wrong, and a regression is something a fix got
+wrong. Writing the tests before believing the change is what told them apart.
 
 **Done when:** no message RFC 9112 calls well formed is rejected, nothing it
 forbids is accepted, and every remaining divergence is a named decision in
