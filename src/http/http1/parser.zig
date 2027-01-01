@@ -6,6 +6,7 @@
 //   - no allocation
 //   - no I/O
 //   - rejects invalid input
+//   - reports where the message ends
 //
 // constraints:
 //   - headers must be complete (\r\n\r\n present)
@@ -118,11 +119,9 @@ pub fn parse(buf: []const u8) Error!Request {
     if (findHeader(headers_buf, "Transfer-Encoding") != null)
         return error.TransferEncodingNotSupported;
 
-    // Reject body without Content-Length
-    if (buf.len > body_start and content_length == null)
-        return error.InvalidContentLength;
-
-    // Check body completeness
+    // A request with neither Content-Length nor Transfer-Encoding has no body
+    // (RFC 9112 6.3). Bytes past the header terminator are the next message,
+    // so their presence says nothing about this one.
     const body_len = content_length orelse 0;
     if (buf.len < body_start + body_len)
         return error.Incomplete;
@@ -137,6 +136,7 @@ pub fn parse(buf: []const u8) Error!Request {
         .content_length = content_length,
         .body = body,
         .headers = headers_buf,
+        .message_len = body_start + body_len,
     };
 }
 
@@ -449,10 +449,16 @@ test "content-length: reject non-numeric" {
     ));
 }
 
-test "content-length: reject body without header" {
-    try testing.expectError(error.InvalidContentLength, parse(
-        "POST / HTTP/1.1\r\nHost: x\r\n\r\nbody",
-    ));
+test "content-length: absent means no body, not a rejection" {
+    // Trailing bytes are the next message. This answered InvalidContentLength
+    // until the parser could say where a message ends: with no length to
+    // report, "the buffer holds more" was the only signal available, and it
+    // does not mean what the check took it to mean.
+    const req = try parse("POST / HTTP/1.1\r\nHost: x\r\n\r\nbody");
+
+    try testing.expectEqual(@as(?usize, null), req.content_length);
+    try testing.expectEqualStrings("", req.body);
+    try testing.expectEqual("POST / HTTP/1.1\r\nHost: x\r\n\r\n".len, req.message_len);
 }
 
 // -- Incomplete --
@@ -597,4 +603,50 @@ test "overflow: body beyond capacity" {
         error.BodyTooLarge,
         overflow("POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 99999\r\n\r\naaaa"),
     );
+}
+
+test "message_len: a message with no body ends at the header terminator" {
+    const message = "GET / HTTP/1.1\r\nHost: x\r\n\r\n";
+    const req = try parse(message);
+
+    try testing.expectEqual(message.len, req.message_len);
+}
+
+test "message_len: a message with a body includes it" {
+    const message = "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 4\r\n\r\ntest";
+    const req = try parse(message);
+
+    try testing.expectEqualStrings("test", req.body);
+    try testing.expectEqual(message.len, req.message_len);
+}
+
+test "message_len: trailing bytes do not belong to the message" {
+    const one = try parse("GET / HTTP/1.1\r\nHost: x\r\n\r\n");
+    const two = try parse("GET / HTTP/1.1\r\nHost: x\r\n\r\nGET /next HTTP/1.1\r\nHost: x\r\n\r\n");
+
+    try testing.expectEqual(one.message_len, two.message_len);
+}
+
+test "message_len: the next message begins where this one ends" {
+    // The whole point of reporting a length: a caller can find the second
+    // request without guessing, and neither one is mistaken for the other's
+    // body.
+    const stream = "GET /first HTTP/1.1\r\nHost: x\r\n\r\nGET /second HTTP/1.1\r\nHost: x\r\n\r\n";
+
+    const first = try parse(stream);
+    try testing.expectEqualStrings("/first", first.path);
+
+    const second = try parse(stream[first.message_len..]);
+    try testing.expectEqualStrings("/second", second.path);
+    try testing.expectEqual(stream.len, first.message_len + second.message_len);
+}
+
+test "message_len: a body is not confused with the message after it" {
+    const stream = "POST /first HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\nhiGET /second HTTP/1.1\r\nHost: x\r\n\r\n";
+
+    const first = try parse(stream);
+    try testing.expectEqualStrings("hi", first.body);
+
+    const second = try parse(stream[first.message_len..]);
+    try testing.expectEqualStrings("/second", second.path);
 }
