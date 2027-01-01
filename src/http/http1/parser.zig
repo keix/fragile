@@ -80,7 +80,10 @@ pub fn parse(buf: []const u8) Error!Request {
     const method = parseMethod(buf[0..line_end]) orelse
         return error.InvalidMethod;
 
-    const path = parsePath(buf[0..line_end]) orelse
+    const raw_target = rawTarget(buf[0..line_end]) orelse
+        return error.InvalidPath;
+
+    const target = parseTarget(raw_target, method) orelse
         return error.InvalidPath;
 
     const protocol = parseProtocol(buf[0..line_end]) orelse
@@ -105,8 +108,12 @@ pub fn parse(buf: []const u8) Error!Request {
     // Host: required, no duplicates
     if (countHeader(headers_buf, "Host") > 1)
         return error.DuplicateHost;
-    const host = findHeader(headers_buf, "Host") orelse
+    // RFC 9112 3.2: a 1.1 request MUST carry Host, so its absence is a
+    // rejection even when the request-target supplies one. When it does, 3.2.2
+    // requires the field to be ignored in favour of the target.
+    const host_field = findHeader(headers_buf, "Host") orelse
         return error.MissingHost;
+    const host = target.host orelse host_field;
 
     // Content-Length: no duplicates
     if (countHeader(headers_buf, "Content-Length") > 1)
@@ -129,7 +136,7 @@ pub fn parse(buf: []const u8) Error!Request {
 
     return .{
         .method = method,
-        .path = path,
+        .path = target.path,
         .protocol = protocol,
         .host = host,
         .content_length = content_length,
@@ -155,25 +162,90 @@ fn parseMethod(line: []const u8) ?Method {
     return null;
 }
 
-fn parsePath(line: []const u8) ?[]const u8 {
+/// The request-target and what it says about the host.
+///
+/// RFC 9112 3.2 defines four forms, and which are legal depends on the method:
+/// asterisk-form is OPTIONS only, authority-form is CONNECT only.
+const Target = struct {
+    path: []const u8,
+
+    /// Set by the absolute-form alone. Its authority overrides the Host field,
+    /// which RFC 9112 3.2.2 requires an origin server to ignore when the
+    /// request-target carries one.
+    host: ?[]const u8 = null,
+};
+
+/// The raw request-target: the second of the three request-line words.
+///
+/// Rejects consecutive spaces, which would make the division ambiguous.
+fn rawTarget(line: []const u8) ?[]const u8 {
     const start = std.mem.indexOf(u8, line, " ") orelse return null;
     const rest = line[start + 1 ..];
 
-    // reject consecutive spaces (e.g. "GET  /")
     if (rest.len == 0 or rest[0] == ' ') return null;
 
     const end = std.mem.indexOf(u8, rest, " ") orelse return null;
-
-    // reject consecutive spaces before protocol (e.g. "GET /  HTTP/1.1")
     if (end + 1 < rest.len and rest[end + 1] == ' ') return null;
 
-    const path = rest[0..end];
-    if (path[0] != '/') return null;
+    return rest[0..end];
+}
 
-    // path must contain only visible ASCII (%x21-7E)
-    if (!isVisibleAscii(path)) return null;
+/// Classify a request-target, given the method that constrains which forms it
+/// may take.
+fn parseTarget(target: []const u8, method: Method) ?Target {
+    if (target.len == 0) return null;
+    if (!isVisibleAscii(target)) return null;
 
-    return path;
+    // RFC 9112 3.2.2: a client MUST NOT generate a fragment in a
+    // request-target. A fragment addresses part of a representation rather
+    // than a representation, so there is nothing here it could select.
+    if (std.mem.indexOfScalar(u8, target, '#') != null) return null;
+
+    // asterisk-form: a server-wide OPTIONS and nothing else (3.2.4).
+    if (std.mem.eql(u8, target, "*")) {
+        return if (method == .OPTIONS) Target{ .path = target } else null;
+    }
+
+    // origin-form: absolute-path [ "?" query ] (3.2.1).
+    //
+    // Tested before the absolute-form, and that order is the whole of it: an
+    // origin-form may carry "://" inside its query, and an absolute-form never
+    // begins with a slash. Looking for the scheme first rejects
+    // /r?to=http://x/, which is an ordinary path.
+    if (target[0] == '/') return .{ .path = target };
+
+    // absolute-form: scheme "://" authority path-abempty (3.2.2). A server
+    // MUST accept it, even though a 1.1 client sends it only to proxies.
+    if (std.mem.indexOf(u8, target, "://")) |sep| {
+        const scheme = target[0..sep];
+        if (!std.ascii.eqlIgnoreCase(scheme, "http") and
+            !std.ascii.eqlIgnoreCase(scheme, "https")) return null;
+
+        const rest = target[sep + 3 ..];
+
+        // The authority ends where the path or the query begins.
+        const end = std.mem.indexOfAny(u8, rest, "/?") orelse rest.len;
+        const authority = rest[0..end];
+        if (authority.len == 0) return null;
+
+        // RFC 9110 4.2.4 deprecates userinfo in http URIs and tells a
+        // recipient to treat its presence as an error.
+        if (std.mem.indexOfScalar(u8, authority, '@') != null) return null;
+
+        return .{
+            // No path at all addresses the root. A query is not a path, so a
+            // target of the form http://h?q reaches the root as well.
+            .path = if (end < rest.len and rest[end] == '/') rest[end..] else "/",
+            .host = authority,
+        };
+    }
+
+    // authority-form: a tunnel request and nothing else (3.2.3). Its internal
+    // shape is not checked, because CONNECT has no handler and the request
+    // cannot get past 405 whatever the authority says.
+    if (method == .CONNECT) return .{ .path = target };
+
+    return null;
 }
 
 fn parseProtocol(line: []const u8) ?Protocol {
@@ -581,8 +653,10 @@ test "path: reject high byte" {
     try testing.expectError(error.InvalidPath, parse("GET /foo\x80bar HTTP/1.1\r\nHost: x\r\n\r\n"));
 }
 
-test "path: accept all visible ASCII" {
-    const req = try parse("GET /!\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~ HTTP/1.1\r\nHost: x\r\n\r\n");
+test "path: accept every visible ASCII except the fragment delimiter" {
+    // RFC 9112 3.2.2 excludes "#" from a request-target, so "all visible
+    // ASCII" was one character too generous.
+    const req = try parse("GET /!\"$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~ HTTP/1.1\r\nHost: x\r\n\r\n");
     try testing.expect(req.path.len > 0);
 }
 
@@ -850,4 +924,146 @@ test "field-name: every tchar is accepted" {
 
 test "field-name: an empty name is not a token" {
     try testing.expectError(error.InvalidHeader, parse("GET / HTTP/1.1\r\nHost: x\r\n: v\r\n\r\n"));
+}
+
+test "target: absolute-form is accepted" {
+    // RFC 9112 3.2.2 makes this a MUST, and it answered 400.
+    const req = try parse("GET http://example.com/a.html HTTP/1.1\r\nHost: x\r\n\r\n");
+
+    try testing.expectEqualStrings("/a.html", req.path);
+}
+
+test "target: the absolute-form's authority overrides Host" {
+    // 3.2.2: an origin server MUST ignore the Host field when the target
+    // carries its own authority.
+    const req = try parse("GET http://example.com/ HTTP/1.1\r\nHost: elsewhere\r\n\r\n");
+
+    try testing.expectEqualStrings("example.com", req.host);
+    try testing.expectEqualStrings("/", req.path);
+}
+
+test "target: an absolute-form with no path addresses the root" {
+    const req = try parse("GET http://example.com HTTP/1.1\r\nHost: x\r\n\r\n");
+
+    try testing.expectEqualStrings("/", req.path);
+    try testing.expectEqualStrings("example.com", req.host);
+}
+
+test "target: absolute-form keeps its query" {
+    const req = try parse("GET http://h/a?b=c HTTP/1.1\r\nHost: x\r\n\r\n");
+
+    try testing.expectEqualStrings("/a?b=c", req.path);
+}
+
+test "target: the scheme is case-insensitive" {
+    try testing.expectEqualStrings("h", (try parse("GET HTTP://h/ HTTP/1.1\r\nHost: x\r\n\r\n")).host);
+    try testing.expectEqualStrings("h", (try parse("GET https://h/ HTTP/1.1\r\nHost: x\r\n\r\n")).host);
+}
+
+test "target: an unknown scheme is not a target this server serves" {
+    try testing.expectError(
+        error.InvalidPath,
+        parse("GET ftp://h/a HTTP/1.1\r\nHost: x\r\n\r\n"),
+    );
+}
+
+test "target: an absolute-form needs an authority" {
+    try testing.expectError(
+        error.InvalidPath,
+        parse("GET http:///a HTTP/1.1\r\nHost: x\r\n\r\n"),
+    );
+}
+
+test "target: Host is still required with an absolute-form" {
+    // 3.2 says a 1.1 request MUST carry Host. The target supplies the value
+    // that is used, not the obligation to send the field.
+    try testing.expectError(
+        error.MissingHost,
+        parse("GET http://h/ HTTP/1.1\r\n\r\n"),
+    );
+}
+
+test "target: asterisk-form belongs to OPTIONS" {
+    const req = try parse("OPTIONS * HTTP/1.1\r\nHost: x\r\n\r\n");
+
+    try testing.expectEqualStrings("*", req.path);
+    try testing.expectEqual(Method.OPTIONS, req.method);
+}
+
+test "target: asterisk-form on any other method is not a target" {
+    try testing.expectError(error.InvalidPath, parse("GET * HTTP/1.1\r\nHost: x\r\n\r\n"));
+    try testing.expectError(error.InvalidPath, parse("HEAD * HTTP/1.1\r\nHost: x\r\n\r\n"));
+}
+
+test "target: authority-form belongs to CONNECT" {
+    const req = try parse("CONNECT example.com:443 HTTP/1.1\r\nHost: x\r\n\r\n");
+
+    try testing.expectEqualStrings("example.com:443", req.path);
+    try testing.expectEqual(Method.CONNECT, req.method);
+}
+
+test "target: origin-form still requires a leading slash" {
+    try testing.expectError(error.InvalidPath, parse("GET foo HTTP/1.1\r\nHost: x\r\n\r\n"));
+    try testing.expectError(error.InvalidPath, parse("GET a/b HTTP/1.1\r\nHost: x\r\n\r\n"));
+}
+
+test "target: an origin-form may carry a URL in its query" {
+    // The regression this ordering exists to prevent: looking for "://" before
+    // the leading slash read this as an absolute-form with the scheme
+    // "/r?to=http", and rejected an ordinary path.
+    const req = try parse("GET /r?to=http://x/ HTTP/1.1\r\nHost: x\r\n\r\n");
+
+    try testing.expectEqualStrings("/r?to=http://x/", req.path);
+    try testing.expectEqualStrings("x", req.host);
+}
+
+test "target: the authority may carry a port" {
+    const req = try parse("GET http://example.com:8080/a HTTP/1.1\r\nHost: x\r\n\r\n");
+
+    try testing.expectEqualStrings("example.com:8080", req.host);
+    try testing.expectEqualStrings("/a", req.path);
+}
+
+test "target: a query ends the authority" {
+    // It used to end nowhere: the host came out as "example.com?q=1".
+    const req = try parse("GET http://example.com?q=1 HTTP/1.1\r\nHost: x\r\n\r\n");
+
+    try testing.expectEqualStrings("example.com", req.host);
+    try testing.expectEqualStrings("/", req.path);
+}
+
+test "target: userinfo is rejected" {
+    // RFC 9110 4.2.4 deprecates it and tells a recipient to treat it as an
+    // error. It was being taken as part of the host.
+    try testing.expectError(
+        error.InvalidPath,
+        parse("GET http://user@example.com/ HTTP/1.1\r\nHost: x\r\n\r\n"),
+    );
+    try testing.expectError(
+        error.InvalidPath,
+        parse("GET http://user:pass@example.com/ HTTP/1.1\r\nHost: x\r\n\r\n"),
+    );
+}
+
+test "target: a fragment is rejected in either form" {
+    // RFC 9112 3.2.2. It was being served as part of a filename.
+    try testing.expectError(
+        error.InvalidPath,
+        parse("GET /index.html#top HTTP/1.1\r\nHost: x\r\n\r\n"),
+    );
+    try testing.expectError(
+        error.InvalidPath,
+        parse("GET http://x/index.html#top HTTP/1.1\r\nHost: x\r\n\r\n"),
+    );
+}
+
+test "target: a scheme with nothing after it is not a target" {
+    try testing.expectError(error.InvalidPath, parse("GET http:// HTTP/1.1\r\nHost: x\r\n\r\n"));
+}
+
+test "target: a deeper path survives the authority split" {
+    const req = try parse("GET http://h/a/b/c.css?v=1 HTTP/1.1\r\nHost: x\r\n\r\n");
+
+    try testing.expectEqualStrings("h", req.host);
+    try testing.expectEqualStrings("/a/b/c.css?v=1", req.path);
 }

@@ -298,6 +298,30 @@ check "trailing bytes do not reject the first" "200 400" \
     "$(sequence 'GET / HTTP/1.1\r\nHost: x\r\n\r\nGET / HTTP/1.1\r\n\r\n')"
 
 echo ""
+
+echo ""
+echo "=== Request Target ==="
+
+# RFC 9112 3.2 defines four forms, and which are legal depends on the method.
+# 3.2.2 makes accepting the absolute-form a MUST.
+check "absolute-form served"        "200" "$(status 'GET http://x/index.html HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n')"
+check "absolute-form, no path"      "200" "$(status 'GET http://x HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n')"
+check "absolute-form, https scheme" "200" "$(status 'GET https://x/ HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n')"
+check "unknown scheme rejected"     "400" "$(status 'GET ftp://x/a HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n')"
+check "absolute-form needs a host"  "400" "$(status 'GET http:///a HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n')"
+check "absolute-form, no traversal" "404" "$(status 'GET http://x/../etc/passwd HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n')"
+check "origin-form may hold a URL"  "404" "$(status 'GET /r?to=http://x/ HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n')"
+check "authority may carry a port"  "200" "$(status 'GET http://x:8080/index.html HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n')"
+check "a query ends the authority"  "200" "$(status 'GET http://x?q=1 HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n')"
+check "userinfo rejected"           "400" "$(status 'GET http://u@x/ HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n')"
+check "fragment rejected"           "400" "$(status 'GET /index.html#top HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n')"
+
+# asterisk-form is OPTIONS only (3.2.4); OPTIONS has no handler, so 405.
+check "asterisk-form on OPTIONS"    "405" "$(status 'OPTIONS * HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n')"
+check "asterisk-form on GET"        "400" "$(status 'GET * HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n')"
+
+# authority-form is CONNECT only (3.2.3); CONNECT has no handler, so 405.
+check "authority-form on CONNECT"   "405" "$(status 'CONNECT x:443 HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n')"
 echo "=== Oversized Input ==="
 
 # read_buf is 4096 bytes. Anything that cannot complete within it is answered,
