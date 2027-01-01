@@ -26,6 +26,7 @@ pub const Header = request.Header;
 
 pub const Error = error{
     Incomplete,
+    InvalidLineEnding,
     InvalidMethod,
     InvalidPath,
     InvalidProtocol,
@@ -67,9 +68,7 @@ pub fn overflow(buf: []const u8) Overflow {
 
 /// Parse HTTP/1.1 request. Pure function.
 pub fn parse(buf: []const u8) Error!Request {
-    // Find header end
-    const header_end = std.mem.indexOf(u8, buf, "\r\n\r\n") orelse
-        return error.Incomplete;
+    const header_end = try findHeaderEnd(buf);
 
     const body_start = header_end + 4;
 
@@ -197,8 +196,7 @@ pub fn findHeader(headers: []const u8, name: []const u8) ?[]const u8 {
 
         const header_name = line[0..colon];
 
-        // field-name must be visible ASCII (%x21-7E)
-        if (!isVisibleAscii(header_name)) continue;
+        if (!isToken(header_name)) continue;
 
         if (!std.ascii.eqlIgnoreCase(header_name, name)) continue;
 
@@ -257,6 +255,27 @@ fn hasLineFolding(headers: []const u8) bool {
     return false;
 }
 
+/// Where the field block ends: the index of the CR that begins CRLF CRLF.
+///
+/// RFC 9112 2.2 lets a recipient recognize a bare LF as a line terminator.
+/// Fragile does not, and rejects it here rather than further on, because a
+/// message with bare LF endings never produces the terminator being searched
+/// for -- so it would look unfinished rather than malformed, and be answered
+/// with a timeout five seconds later instead of a rejection now.
+fn findHeaderEnd(buf: []const u8) Error!usize {
+    var i: usize = 0;
+
+    while (i < buf.len) : (i += 1) {
+        if (buf[i] != '\n') continue;
+        if (i == 0 or buf[i - 1] != '\r') return error.InvalidLineEnding;
+
+        // CRLF CRLF: the field block is over.
+        if (i >= 3 and buf[i - 2] == '\n' and buf[i - 3] == '\r') return i - 3;
+    }
+
+    return error.Incomplete;
+}
+
 /// Whether a comma-separated field value contains `token`, case-insensitively.
 ///
 /// RFC 9110 5.6.1: a list is elements separated by commas, each surrounded by
@@ -281,6 +300,21 @@ fn trimOws(s: []const u8) []const u8 {
     while (end > start and (s[end - 1] == ' ' or s[end - 1] == '\t')) end -= 1;
 
     return s[start..end];
+}
+
+/// token = 1*tchar, RFC 9110 5.6.2.
+fn isToken(s: []const u8) bool {
+    if (s.len == 0) return false;
+
+    for (s) |c| {
+        switch (c) {
+            '!', '#', '$', '%', '&', '\'', '*', '+', '-', '.', '^', '_', '`', '|', '~' => {},
+            '0'...'9', 'A'...'Z', 'a'...'z' => {},
+            else => return false,
+        }
+    }
+
+    return true;
 }
 
 /// Visible ASCII: %x21-7E (! to ~)
@@ -323,8 +357,9 @@ fn parseHeaderLine(line: []const u8) Error!Header {
 
     const header_name = line[0..colon];
 
-    // field-name must be visible ASCII (%x21-7E)
-    if (!isVisibleAscii(header_name))
+    // RFC 9110 5.6.2: field-name is a token. Delimiters such as ( ) @ , ; are
+    // not tchar, and were being accepted as visible ASCII.
+    if (!isToken(header_name))
         return error.InvalidHeader;
 
     // RFC 9112 5.2: field-line = field-name ":" OWS field-value OWS.
@@ -760,4 +795,59 @@ test "content-length: OWS around the digits is not part of them" {
     const req = try parse("POST / HTTP/1.1\r\nHost: x\r\nContent-Length:  4 \r\n\r\ntest");
 
     try testing.expectEqual(@as(?usize, 4), req.content_length);
+}
+
+test "line ending: a bare LF is malformed, not unfinished" {
+    // It answered Incomplete, so the deadline answered 408 five seconds later.
+    // Wrong reason, and slowly.
+    try testing.expectError(error.InvalidLineEnding, parse("GET / HTTP/1.1\nHost: x\n\n"));
+}
+
+test "line ending: one bare LF among CRLFs is enough" {
+    try testing.expectError(
+        error.InvalidLineEnding,
+        parse("GET / HTTP/1.1\r\nHost: x\nX-A: b\r\n\r\n"),
+    );
+}
+
+test "line ending: a bare CR is not a terminator either" {
+    // No LF at all, so there is nothing to terminate the block: unfinished.
+    try testing.expectError(error.Incomplete, parse("GET / HTTP/1.1\rHost: x\r\r"));
+}
+
+test "line ending: CRLF throughout parses" {
+    const req = try parse("GET / HTTP/1.1\r\nHost: x\r\n\r\n");
+
+    try testing.expectEqualStrings("x", req.host);
+}
+
+test "line ending: LF in a body is not the parser's business" {
+    // The field block is over, so what follows is opaque bytes.
+    const req = try parse("POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 3\r\n\r\na\nb");
+
+    try testing.expectEqualStrings("a\nb", req.body);
+}
+
+test "field-name: delimiters are not tchar" {
+    // RFC 9110 5.6.2. These were accepted as visible ASCII.
+    for ([_][]const u8{ "X(Bad)", "X@Bad", "X,Bad", "X;Bad", "X=Bad", "X[Bad]", "X{Bad}", "X\"Bad\"", "X/Bad", "X?Bad", "X\\Bad", "X<Bad>" }) |name| {
+        var buf: [128]u8 = undefined;
+        const msg = try std.fmt.bufPrint(&buf, "GET / HTTP/1.1\r\nHost: x\r\n{s}: v\r\n\r\n", .{name});
+
+        try testing.expectError(error.InvalidHeader, parse(msg));
+    }
+}
+
+test "field-name: every tchar is accepted" {
+    const name = "!#$%&'*+-.^_`|~0123456789AZaz";
+
+    var buf: [128]u8 = undefined;
+    const msg = try std.fmt.bufPrint(&buf, "GET / HTTP/1.1\r\nHost: x\r\n{s}: v\r\n\r\n", .{name});
+    const req = try parse(msg);
+
+    try testing.expectEqualStrings("v", findHeader(req.headers, name).?);
+}
+
+test "field-name: an empty name is not a token" {
+    try testing.expectError(error.InvalidHeader, parse("GET / HTTP/1.1\r\nHost: x\r\n: v\r\n\r\n"));
 }
