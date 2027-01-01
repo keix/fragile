@@ -606,11 +606,14 @@ if it stops being.
 #### 4. Close the deviations the freeze exposed — landed
 
 Freezing the vocabulary meant reading the document against RFC 9112 rather than
-against the code, and thirteen places came back where they disagree. Eight came
-from the first pass, two from a second, three from a third -- which is its own
-finding about how much one pass is worth. The third pass was the first to read
-RFC 9110's response requirements rather than RFC 9112's parsing ones, and it
-found the only deviation in what Fragile sends rather than in what it accepts. They are not
+against the code, and fourteen places came back where they disagree. Eight came
+from the first pass, two from a second, three from a third and one from a
+fourth -- which is its own finding about how much one pass is worth.
+
+The first two passes read the parser. The third and fourth read the responses,
+and both found something there: a MUST that was missing, and two answers about
+one URI that contradicted each other. A suite that only asks what is rejected
+will not notice either. They are not
 framing, so they are not what this version is named after. They are closed here
 anyway: a release that tags a specification should not tag one with known
 deviations in it.
@@ -634,11 +637,12 @@ other way:
 | a fragment in the request-target served as part of a filename | §3.2.2 | landed |
 | obs-text in a field value rejected, where it is opaque data | RFC 9110 §5.5 | landed |
 
-One was missing from what Fragile sends rather than from what it accepts:
+Two were in what Fragile sends rather than in what it accepts:
 
 | deviation | clause | status |
 | --- | --- | --- |
 | no `Allow` on a `405`, which is a MUST | RFC 9110 §15.5.6 | landed |
+| `405` for a resource that is not there, contradicting the `404` `GET` gives it | RFC 9110 §15.5.6 | landed |
 
 And four are answers of the wrong kind:
 

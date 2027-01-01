@@ -191,6 +191,8 @@ check "TRACE" "405" "$(status 'TRACE / HTTP/1.1\r\nHost: x\r\nConnection: close\
 # RFC 9110 15.5.6: an origin server MUST send Allow on a 405. The list is
 # derived from the dispatch table, so it cannot disagree with it.
 check "405 carries Allow"      "1" "$(headers 'POST / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n' | grep -c '^Allow: GET, HEAD$')"
+check "405 only where a resource is"  "404" "$(status 'POST /nope HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n')"
+check "the server is not a resource"  "405" "$(status 'OPTIONS * HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n')"
 check "200 carries no Allow"   "0" "$(headers 'GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n' | grep -c '^Allow:')"
 check "obs-text is opaque"   "200" "$(status 'GET / HTTP/1.1\r\nHost: x\r\nX-Note: caf\xc3\xa9\r\nConnection: close\r\n\r\n')"
 
