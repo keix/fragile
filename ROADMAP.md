@@ -248,7 +248,7 @@ this step it was strict only in the tests.
 
 Performance is not a goal. It is a consequence of the bound.
 
-## v0.2 — The answer is defined
+## v0.2 — The answer is defined — landed
 
 > Every byte Fragile serves is accompanied by a declaration of what it is.
 > A representation whose type cannot be declared is not served.
@@ -351,7 +351,7 @@ cached per second is a question for measurement, not for now.
 **Done when:** every response carries a `Date`, and the formatting is tested
 against known timestamps.
 
-#### 3. Prove it on the wire
+#### 3. Prove it on the wire — landed
 
 Every declared media type is served and checked in `smoke.sh`, an undeclared
 extension is shown to answer `404`, and `Date` is shown present on both a `200`

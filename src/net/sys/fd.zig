@@ -23,7 +23,15 @@ pub fn open(path: []const u8) !fd_t {
     @memcpy(buf[0..path.len], path);
     buf[path.len] = 0;
 
-    return errno.checkFd(linux.open(buf[0..path.len :0], .{ .ACCMODE = .RDONLY }, 0));
+    // NOFOLLOW: the final component must be the file itself, not a link to it.
+    // An intermediate symlinked directory is still resolved; containing that
+    // needs openat2 with RESOLVE_BENEATH, which this kernel layer does not
+    // expose yet.
+    return errno.checkFd(linux.open(
+        buf[0..path.len :0],
+        .{ .ACCMODE = .RDONLY, .NOFOLLOW = true },
+        0,
+    ));
 }
 
 pub fn close(fd: fd_t) void {
