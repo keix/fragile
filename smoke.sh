@@ -202,12 +202,16 @@ echo "=== Transfer-Encoding (501) ==="
 check "chunked rejected" "501" "$(status 'POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n')"
 
 echo ""
-echo "=== Header Field Syntax (400) ==="
+echo "=== Header Field Syntax ==="
 
 check "space in field-name" "400" "$(status 'GET / HTTP/1.1\r\nHost: x\r\nX Bad: v\r\nConnection: close\r\n\r\n')"
 check "control char in field-name" "400" "$(status 'GET / HTTP/1.1\r\nHost: x\r\nX-\x01Bad: v\r\nConnection: close\r\n\r\n')"
 check "control char in field-value" "400" "$(status 'GET / HTTP/1.1\r\nHost: x\r\nX-Bad: a\x01b\r\nConnection: close\r\n\r\n')"
-check "no space after colon" "400" "$(status 'GET / HTTP/1.1\r\nHost: x\r\nX-Bad:v\r\nConnection: close\r\n\r\n')"
+# RFC 9112 5.2: field-line = field-name ":" OWS field-value OWS, and OWS may be
+# absent. A field with no space after the colon is well formed.
+check "no space after colon is valid" "200" "$(status 'GET / HTTP/1.1\r\nHost:x\r\nConnection: close\r\n\r\n')"
+check "tab after colon is valid"      "200" "$(status 'GET / HTTP/1.1\r\nHost:\tx\r\nConnection: close\r\n\r\n')"
+check "trailing OWS is trimmed"       "200" "$(status 'GET / HTTP/1.1\r\nHost: x  \r\nConnection: close\r\n\r\n')"
 
 echo ""
 echo "=== Line Folding (400) ==="
