@@ -115,6 +115,7 @@ The following are in scope:
 - Header parsing (strict format)
 - Content-Length handling
 - Message completeness validation
+- Message framing within a stream (pipelined requests)
 - Response serialization
 - Representation metadata (`Content-Type`, `Date`)
 - Connection lifecycle management (keep-alive)
@@ -301,8 +302,8 @@ Fragile does not implement HTTP. It defines it.
 ## Roadmap
 Versions are properties, not feature counts.
 
-v0.1 — the rejection is total — has landed.  
-So has v0.2 — the answer is defined.  
+v0.1 — the rejection is total — has landed. So has v0.2 — the answer is defined.  
+The next landing point is v0.3 — the message ends where it ends.  
 See [ROADMAP.md](ROADMAP.md).
 
 ## License

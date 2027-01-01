@@ -106,6 +106,9 @@ Extend `status.zig` and the templates in `response.zig`.
 | `InvalidProtocol` | 505 HTTP Version Not Supported |
 | `Incomplete` | none — not a rejection |
 
+`InvalidRequestLine` was removed later, for having no producer at all. v0.2
+step 3 explains how that was found.
+
 `statusOf` returns `?Status`. `null` says the message is incomplete, not
 invalid, and more bytes may complete it. The loop acts on the absence of a
 status and no longer names a single protocol error of its own. Step 3 bounds how
@@ -285,7 +288,7 @@ not strict. It is demanding.
 
 Each step is independently landable, in order.
 
-#### 0. Admit the two clauses, in writing
+#### 0. Admit the two clauses, in writing — landed
 
 Scope says RFC 9110 is out of scope. `Content-Type` and `Date` are RFC 9110. The
 document changes before the code does, and it names what it admits:
@@ -372,15 +375,150 @@ coverage check fails naming any that is not.
 - `ETag`, `Last-Modified`
 - Any further part of RFC 9110
 
-## After v0.2
+## v0.3 — The message ends where it ends
 
-Two questions are waiting, in this order.
+> A message ends where its framing says it ends. The bytes after it are the next
+> message, and they are answered too.
+
+v0.1 made the rejection total. v0.2 made the answer defined. v0.3 is not the next
+thing after those: it is a hole in the first one.
+
+### Two requests, one segment
+
+Sent together, as RFC 9112 §9.3 permits a client to do:
+
+```
+GET / HTTP/1.1\r\nHost: x\r\n\r\nGET /nope HTTP/1.1\r\nHost: x\r\n\r\n
+```
+
+```
+responses: 1  (expected 2)
+    HTTP/1.1 400 Bad Request
+```
+
+The valid `GET` is rejected. `http1/parser.zig` treats the second request's bytes
+as a body the first request never declared:
+
+```zig
+// Reject body without Content-Length
+if (buf.len > body_start and content_length == null)
+    return error.InvalidContentLength;
+```
+
+RFC 9112 §6.3 is explicit: a request with neither `Content-Length` nor
+`Transfer-Encoding` **has no body**. Bytes past the header terminator are the
+next message. The check conflates "the buffer still holds bytes" with "this
+message has a body", and is wrong as written.
+
+Give the first request a `Content-Length: 0` and it breaks the other way:
+
+```
+responses: 1  (expected 2)
+    HTTP/1.1 200 OK
+```
+
+The first is answered. The second disappears when `reset` sets `read_pos` to
+zero, and the client waits for an answer that never comes until the deadline
+closes the connection — silently, because with `read_pos` zeroed there is no
+received byte left for the sweep to see.
+
+### One cause
+
+`parse` returns a `Request` and never says **how many bytes the message
+consumed**. The caller cannot know where the next message begins, so it either
+mistakes the remainder for a body or throws it away.
+
+And v0.1's property does not hold:
+
+> no received byte reaches a closed socket without a response
+
+Those bytes were received. They got nothing.
+
+### Why this precedes the measurement
+
+*After v0.2* put the unmeasured bound first. This displaces it, on one rule:
+
+**A claim that is false outranks a claim that is merely undemonstrated.**
+
+2048 connections have not been reached, but nothing says the bound is wrong.
+Framing is wrong now, on valid input, in the property v0.1 declared landed.
+
+No Scope amendment is needed: message framing is RFC 9112, already in scope. The
+in-scope list gains a line naming it, which is clarification rather than
+expansion.
+
+### Steps
+
+Each step is independently landable, in order.
+
+#### 0. Say where a message ends
+
+`parse` reports the length of the message it parsed, alongside the request.
+
+The body check above is removed as incorrect framing, not relaxed. With it goes
+one of `InvalidContentLength`'s two producers; a non-numeric `Content-Length`
+remains, so the reason keeps a producer and stays reachable. `rejection.zig` and
+the table at the top of `smoke.sh` are corrected to match — a rejection reason
+whose meaning narrows is a specification change, and the specification is those
+two files.
+
+**Done when:** `parse` reports where the message ends, and no well-formed request
+is rejected because of bytes that follow it.
+
+#### 1. Carry the remainder
+
+`Connection.reset` compacts rather than zeroes: bytes beyond the finished message
+move to the front of the buffer, and `read_pos` keeps them.
+
+This changes no behavior on its own — the remainder survives but nothing looks at
+it until the next event, which a pipelining client will not send. The property
+holds only after step 2. The step is still separable, and its claim is testable
+without a socket.
+
+**Done when:** a byte received and not yet consumed survives the response that
+preceded it.
+
+#### 2. Answer what is already buffered
+
+After a response completes on a reused connection, the loop parses again instead
+of waiting for an event. A message already in the buffer is answered.
+
+Order falls out of the structure rather than needing a mechanism: one message is
+processed at a time, and the next begins only after `finishResponse`, so
+responses leave in request order as HTTP/1.1 requires. Depth is bounded by
+`read_buf`, so no pipeline can ask for unbounded work.
+
+**Done when:** two requests in one segment receive two responses, in order, with
+and without `Content-Length`.
+
+#### 3. Prove it on the wire
+
+`smoke.sh` gains pipelined pairs, both framings, and an ordering check.
+
+v0.1's invariant is re-proven rather than assumed: a received byte is answered.
+That is the claim this version exists to restore, so it is checked on a socket.
+
+**Done when:** a pipelined request is answered in `smoke.sh`, and the suite fails
+if it stops being.
+
+### Not in v0.3
+
+- Chunked transfer encoding
+- More than one response in flight
+- Responses out of request order
+- The unmeasured bound, which is v0.4
+
+## After v0.3
 
 **The bound has never been measured.** `MAX_CONNECTIONS` is 2048 and no run has
 ever filled it. `findConnection` scans the table for every event, comparing each
 slot's descriptor, when the descriptor is already an index. A declared bound that
 has not been reached is a claim, not a property — and `wrk` has been in the flake
 since the beginning without a single recorded number.
+
+A draining connection holds its slot until the deadline, up to
+`IDLE_TIMEOUT_MS + SWEEP_INTERVAL_MS`. Whether a flood of oversized requests can
+hold the table that way is a question for the same measurement.
 
 **Then the body.** The parser already produces `Request.body` and
 `Request.content_length`, and no handler consumes them. That stays correct until
