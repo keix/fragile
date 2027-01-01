@@ -582,9 +582,18 @@ accident while testing something else.
 **Done when:** two requests in one segment receive two responses, in order, with
 and without `Content-Length`.
 
-#### 3. Prove it on the wire
+#### 3. Prove it on the wire -- landed
 
 `smoke.sh` gains pipelined pairs, both framings, and an ordering check.
+
+The ordering check sends `/nope` first, so a pass cannot be an accident of both
+answers being the same code. Six assertions in all, and they are specification
+rather than profile: any implementation of HTTP/1.1 Strict has to satisfy them,
+which is not true of the media table or the document root beside them.
+
+The helper is wrapped in `timeout`. A server that answers the first request and
+then stops would hold the connection open, and a suite that stalls reports
+nothing at all -- which is worse than reporting a failure.
 
 v0.1's invariant is re-proven rather than assumed: a received byte is answered.
 That is the claim this version exists to restore, so it is checked on a socket.

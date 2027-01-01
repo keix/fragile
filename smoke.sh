@@ -224,6 +224,44 @@ check "path without leading slash" "400" "$(status 'GET foo HTTP/1.1\r\nHost: x\
 check "control char in path" "400" "$(status 'GET /a\x01b HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n')"
 
 echo ""
+echo "=== Framing ==="
+
+# RFC 9112 9.3 permits a client to send its next request without waiting.
+# A message ends where its framing says it ends; the bytes after it are the
+# next message, and they are answered too.
+#
+# Every status code from one connection, in order.
+# Wrapped in timeout: a server that stops answering the second request would
+# otherwise hold the connection open and stall the suite instead of failing it.
+sequence() {
+    printf "$1" | timeout 8 nc -w5 127.0.0.1 $PORT 2>/dev/null | tr -d '\r' |
+        sed -n 's/^HTTP\/[0-9.]* \([0-9]*\).*/\1/p' | tr '\n' ' ' | sed 's/ *$//'
+}
+
+check "pipelined pair" "200 404" \
+    "$(sequence 'GET / HTTP/1.1\r\nHost: x\r\n\r\nGET /nope HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n')"
+
+check "pipelined pair, with Content-Length" "200 404" \
+    "$(sequence 'GET / HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\n\r\nGET /nope HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n')"
+
+# Reversed, so passing cannot be an accident of both answers being the same.
+check "responses follow request order" "404 200" \
+    "$(sequence 'GET /nope HTTP/1.1\r\nHost: x\r\n\r\nGET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n')"
+
+check "three in one segment" "404 200 404" \
+    "$(sequence 'GET /a.html HTTP/1.1\r\nHost: x\r\n\r\nGET / HTTP/1.1\r\nHost: x\r\n\r\nGET /b.html HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n')"
+
+# A declared body is the message's own. What follows it is not.
+check "a body is not the request after it" "405 404" \
+    "$(sequence 'POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\nhiGET /nope HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n')"
+
+# An undeclared body is not a body at all: bytes past the terminator are the
+# next message, so the first request is valid and must not be rejected for the
+# company it keeps.
+check "trailing bytes do not reject the first" "200 400" \
+    "$(sequence 'GET / HTTP/1.1\r\nHost: x\r\n\r\nGET / HTTP/1.1\r\n\r\n')"
+
+echo ""
 echo "=== Oversized Input ==="
 
 # read_buf is 4096 bytes. Anything that cannot complete within it is answered,
