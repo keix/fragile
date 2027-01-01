@@ -235,6 +235,9 @@ pub const Loop = struct {
             true;
         conn.requests_served += 1;
 
+        // Where this message ended. reset keeps whatever followed it.
+        conn.message_len = req.message_len;
+
         const res = self.handler(&self.ctx, req, conn.scratch());
 
         self.sendResponse(conn, res);
