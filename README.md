@@ -174,7 +174,7 @@ src/
       socket.zig         -- syscall remap (socket/bind/listen/accept)
       process.zig        -- syscall remap (fork/waitpid/sigaction)
       mem.zig            -- syscall remap (mmap/munmap)
-      time.zig           -- syscall remap (clock_gettime)
+      time.zig           -- syscall remap (clock_gettime, monotonic and wall)
     listener.zig         -- composes syscalls into listening socket
   server/
     worker.zig           -- forks workers, monitors children
@@ -188,6 +188,7 @@ src/
     status.zig           -- protocol data (200, 400, 404...)
     rejection.zig        -- maps rejection reason to status
     media.zig            -- names the type of what is served
+    date.zig             -- formats a timestamp as an HTTP-date
     handler.zig          -- defines Handler boundary
     http1/
       parser.zig         -- HTTP/1.1 parsing logic
@@ -253,6 +254,12 @@ nothing asked nothing, and is closed without a response.
 
 The loop owns the clock. It reads the monotonic clock once per wakeup, and
 connections store the time they are given rather than reading it themselves.
+
+It reads the wall clock there too, for `Date`. The two are not interchangeable:
+a deadline measured against the wall clock could be moved by NTP, and a `Date`
+taken from the monotonic clock would be counted from boot. A response carries
+the second its wakeup began, so it can trail the clock by at most one sweep
+interval.
 
 Before closing, a connection drains. Closing a socket with bytes still unread in
 its receive queue makes the kernel send RST, and an RST discards whatever the

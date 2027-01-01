@@ -21,11 +21,12 @@ const Response = response.Response;
 ///
 /// - slice body: header + body sent via writev
 /// - file body: header sent via writev, body sent via sendfile
-pub fn prepare(conn: *Connection, res: Response, conn_close: bool) void {
+pub fn prepare(conn: *Connection, res: Response, wall_seconds: i64, conn_close: bool) void {
     std.debug.assert(!conn.file.active());
 
     conn.out.header_len = response.serializeHeader(
         res,
+        wall_seconds,
         &conn.out.header_buf,
         conn_close,
     );
