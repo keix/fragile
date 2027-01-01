@@ -300,7 +300,8 @@ The core defines structure. Handlers define behavior.
 Fragile does not implement HTTP. It defines it.
 
 ## Roadmap
-Versions are properties, not feature counts.
+Versions are properties, not feature counts. A release is a property that has
+been demonstrated, named as a tag so it can be pointed at.
 
 v0.1 — the rejection is total — has landed. So has v0.2 — the answer is defined.  
 The next landing point is v0.3 — the message ends where it ends.  
