@@ -35,6 +35,7 @@ pub const Error = error{
     InvalidHeader,
     InvalidContentLength,
     MissingHost,
+    InvalidHost,
     DuplicateHost,
     DuplicateContentLength,
     MalformedVersion,
@@ -121,6 +122,8 @@ pub fn parse(buf: []const u8) Error!Request {
     // requires the field to be ignored in favour of the target.
     const host_field = findHeader(headers_buf, "Host") orelse
         return error.MissingHost;
+    if (!isHost(host_field)) return error.InvalidHost;
+
     const host = target.host orelse host_field;
 
     // Content-Length: no duplicates
@@ -513,6 +516,67 @@ pub fn decodeChunked(src: []const u8, dst: []u8) Error!usize {
         written += size;
         i += size + 2;
     }
+}
+
+/// Whether a Host field value is well formed.
+///
+/// RFC 9110 7.2: Host = uri-host [ ":" port ], and RFC 9112 3.2 makes a Host
+/// with an invalid field value a 400 alongside a missing or duplicated one.
+/// The value was not being looked at, so `a b`, `x/y` and an empty one were all
+/// accepted as hosts.
+///
+/// uri-host is an IP-literal in brackets or a reg-name (RFC 3986 3.2.2); port
+/// is *DIGIT, so a trailing colon with no digits is still syntax.
+fn isHost(value: []const u8) bool {
+    if (value.len == 0) return false;
+
+    var host = value;
+
+    // An IP-literal keeps its brackets and may hold a colon; a reg-name may
+    // not, so the port is only looked for outside them.
+    if (host[0] == '[') {
+        const close = std.mem.indexOfScalar(u8, host, ']') orelse return false;
+        for (host[1..close]) |c| {
+            switch (c) {
+                '0'...'9', 'a'...'f', 'A'...'F', ':', '.' => {},
+                else => return false,
+            }
+        }
+        if (close == 1) return false;
+        host = host[close + 1 ..];
+        if (host.len == 0) return true;
+        if (host[0] != ':') return false;
+        return isPort(host[1..]);
+    }
+
+    if (std.mem.lastIndexOfScalar(u8, host, ':')) |colon| {
+        if (!isPort(host[colon + 1 ..])) return false;
+        host = host[0..colon];
+    }
+
+    if (host.len == 0) return false;
+
+    for (host) |c| {
+        switch (c) {
+            // unreserved
+            '0'...'9', 'a'...'z', 'A'...'Z', '-', '.', '_', '~' => {},
+            // pct-encoded, checked only as far as its introducer
+            '%' => {},
+            // sub-delims
+            '!', '$', '&', '\'', '(', ')', '*', '+', ',', ';', '=' => {},
+            else => return false,
+        }
+    }
+
+    return true;
+}
+
+/// port = *DIGIT (RFC 3986 3.2.3), so an empty port is syntax.
+fn isPort(s: []const u8) bool {
+    for (s) |c| {
+        if (c < '0' or c > '9') return false;
+    }
+    return true;
 }
 
 /// The last element of a comma-separated field value, trimmed.
@@ -1484,4 +1548,55 @@ test "decodeChunked: an unfinished body is incomplete, not invalid" {
     var out: [64]u8 = undefined;
 
     try testing.expectError(error.Incomplete, decodeChunked("5\r\nhello\r\n", &out));
+}
+
+test "host: a value that is not a host is rejected" {
+    // RFC 9112 3.2 puts an invalid Host value beside a missing and a
+    // duplicated one: all three are 400. The value was not being read at all.
+    for ([_][]const u8{ "a b", "x/y", "x:abc", "x y:80", "a@b", "x?y" }) |value| {
+        var buf: [96]u8 = undefined;
+        const msg = try std.fmt.bufPrint(&buf, "GET / HTTP/1.1\r\nHost: {s}\r\n\r\n", .{value});
+
+        try testing.expectError(error.InvalidHost, parse(msg));
+    }
+}
+
+test "host: an empty value is not a host" {
+    try testing.expectError(error.InvalidHost, parse("GET / HTTP/1.1\r\nHost:\r\n\r\n"));
+    try testing.expectError(error.InvalidHost, parse("GET / HTTP/1.1\r\nHost:  \r\n\r\n"));
+}
+
+test "host: reg-name, port and IP-literal are hosts" {
+    for ([_][]const u8{
+        "example.com",
+        "example.com:8080",
+        "localhost",
+        "127.0.0.1:80",
+        "x",
+        "a-b_c~d",
+        "example.com:", // port = *DIGIT, so an empty port is syntax
+        "[::1]",
+        "[::1]:8080",
+        "[2001:db8::1]",
+    }) |value| {
+        var buf: [96]u8 = undefined;
+        const msg = try std.fmt.bufPrint(&buf, "GET / HTTP/1.1\r\nHost: {s}\r\n\r\n", .{value});
+        const req = try parse(msg);
+
+        try testing.expectEqualStrings(value, req.host);
+    }
+}
+
+test "host: a bracket that never closes is not a host" {
+    try testing.expectError(error.InvalidHost, parse("GET / HTTP/1.1\r\nHost: [::1\r\n\r\n"));
+    try testing.expectError(error.InvalidHost, parse("GET / HTTP/1.1\r\nHost: []\r\n\r\n"));
+    try testing.expectError(error.InvalidHost, parse("GET / HTTP/1.1\r\nHost: [::1]x\r\n\r\n"));
+}
+
+test "host: the absolute-form still overrides an otherwise valid field" {
+    // The field must be present and well formed; the value that is used comes
+    // from the target.
+    const req = try parse("GET http://example.com/ HTTP/1.1\r\nHost: elsewhere\r\n\r\n");
+
+    try testing.expectEqualStrings("example.com", req.host);
 }

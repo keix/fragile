@@ -42,6 +42,7 @@ pub fn statusOf(err: Error) ?Status {
         error.InvalidHeader,
         error.InvalidContentLength,
         error.MissingHost,
+        error.InvalidHost,
         error.DuplicateHost,
         error.DuplicateContentLength,
         error.ObsoleteLineFolding,

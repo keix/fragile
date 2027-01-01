@@ -74,8 +74,11 @@ could disagree with the code.
 
 See [docs/SPECIFICATION.md](docs/SPECIFICATION.md) for the scope, the RFC
 references, and the vocabulary: every status, every rejection reason and every
-media type the server can put on the wire. Those tables are generated from the
-source, so they cannot drift from it.
+media type the server can put on the wire.
+
+See [docs/CONFORMANCE.md](docs/CONFORMANCE.md) for what RFC 9112 requires of a
+server and what in this repository shows that Fragile does it. Every row cites a
+proof by name, and `smoke.sh` fails if one of those names does not exist.
 
 ## Architecture
 Architecture defines how bytes flow, how state evolves, and how the system executes.
