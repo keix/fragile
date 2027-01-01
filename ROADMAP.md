@@ -224,6 +224,11 @@ close on a well formed request disappears with it.
 A close with no response is correct in exactly one case: there is no peer left
 to answer. A read error or EOF is that case. Nothing else is.
 
+v0.3 found a second, and it is the protocol's own: a connection that has
+announced `Connection: close` has discharged its obligation, and pipelined bytes
+sitting behind that announcement are the client's to resend (RFC 9112 9.6). The
+announcement is what makes it defined rather than silent.
+
 #### 3. Bound every connection in time — landed
 
 `epoll_wait` takes a timeout. `Connection` records last activity. Idle
@@ -549,7 +554,7 @@ answer the right one.
 **Done when:** a byte received and not yet consumed survives the response that
 preceded it.
 
-#### 2. Answer what is already buffered
+#### 2. Answer what is already buffered — landed
 
 After a response completes on a reused connection, the loop parses again instead
 of waiting for an event. A message already in the buffer is answered.
@@ -558,6 +563,18 @@ Order falls out of the structure rather than needing a mechanism: one message is
 processed at a time, and the next begins only after `finishResponse`, so
 responses leave in request order as HTTP/1.1 requires. Depth is bounded by
 `read_buf`, so no pipeline can ask for unbounded work.
+
+The continuation sits in the `rearm_read` arm and recurses back through
+`sendResponse`, once per buffered message. `read_buf` is 4 KiB and the shortest
+message a client can send is 27 bytes, so the depth is bounded by the buffer
+rather than by the peer.
+
+A pipeline longer than the buffer still works: messages are answered until the
+remainder is incomplete, and the next read appends to it. Measured at 140, 300
+and 1000 requests in one segment, the third of which stops at 800 -- the
+keep-alive limit, announcing itself with the one `Connection: close` it is
+supposed to send. A bound that had never been reached before, reached by
+accident while testing something else.
 
 **Done when:** two requests in one segment receive two responses, in order, with
 and without `Content-Length`.

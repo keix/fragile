@@ -215,6 +215,16 @@ pub const Loop = struct {
             return;
         }
 
+        self.answerBuffered(conn);
+    }
+
+    /// Answer the message at the front of the read buffer.
+    ///
+    /// Called after a read, and again after a response completes on a reused
+    /// connection: the bytes behind the message just answered are the next
+    /// message, and waiting for an event that a pipelining client will not send
+    /// would leave them unanswered.
+    fn answerBuffered(self: *Loop, conn: *Connection) void {
         const req = parser.parse(conn.buffer()) catch |err| {
             if (rejection.statusOf(err)) |status| {
                 self.reject(conn, status);
@@ -269,6 +279,15 @@ pub const Loop = struct {
                         self.closeConnection(conn);
                         return;
                     };
+
+                    // reset kept whatever followed the message just answered.
+                    // If another message is already there, answer it now.
+                    //
+                    // This recurses back through sendResponse, once per
+                    // buffered message. read_buf is 4 KiB and the shortest
+                    // message a client can send is 27 bytes, so the depth is
+                    // bounded by the buffer rather than by the peer.
+                    if (conn.received()) self.answerBuffered(conn);
                     return;
                 },
                 .close => {
