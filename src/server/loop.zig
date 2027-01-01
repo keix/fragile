@@ -237,10 +237,11 @@ pub const Loop = struct {
             return;
         };
 
-        // Update keep-alive state (HTTP/1.1 defaults to keep-alive)
-        // Note: minimal parsing - "close, upgrade" won't be detected
+        // Connection is a list (RFC 9110 7.6.1), so the close token has to be
+        // looked for among the elements rather than compared against the whole
+        // value. HTTP/1.1 keeps the connection open unless told otherwise.
         conn.keep_alive = if (parser.findHeader(req.headers, "Connection")) |val|
-            !std.ascii.eqlIgnoreCase(val, "close")
+            !parser.listContains(val, "close")
         else
             true;
         conn.requests_served += 1;
