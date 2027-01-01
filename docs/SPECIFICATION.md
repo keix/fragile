@@ -41,16 +41,6 @@ Invalid or incomplete input is rejected.
 The implementation operates at the syntax level only.  
 It does not interpret message semantics.
 
-It declares the type of what it serves. It does not inspect it.
-
-The document root is not a filesystem. It is a set of declared representations:
-a file whose type Fragile cannot name is not among them, and answers `404`.
-
-A representation is the file itself, not a link to it. The final path component
-is opened with `O_NOFOLLOW`, so a symlink in the document root is not served. An
-intermediate symlinked directory is still resolved; containing that needs
-`openat2` with `RESOLVE_BENEATH`, which this kernel layer does not expose yet.
-
 The following are in scope:
 
 - Request line parsing (method, path, protocol)
@@ -71,18 +61,51 @@ The following are out of scope:
 
 Scope defines the protocol boundary, not the architecture.
 
+## Profile
+Scope says what the specification covers. This section says what this server
+chose within it.
+
+The distinction matters because the two are not equally binding. A second
+implementation of HTTP/1.1 Strict would have to answer `505` to `HTTP/1.0` and
+`400` to a missing `Host`. It would not have to serve files, name `.woff2`, or
+refuse a symlink. Those are this server's answers to questions the specification
+leaves open.
+
+**It serves representations, not files.** The document root is not a filesystem.
+It is a set of declared representations: a file whose type Fragile cannot name
+is not among them, and answers `404`. The set is the Representation table below.
+
+**It declares the type of what it serves, and does not inspect it.** The
+declaration constrains the document root rather than describing it, so a root
+that contradicts it is misconfigured rather than misread.
+
+**A representation is the file itself, not a link to it.** The final path
+component is opened with `O_NOFOLLOW`, so a symlink in the document root is not
+served. An intermediate symlinked directory is still resolved; containing that
+needs `openat2` with `RESOLVE_BENEATH`, which this kernel layer does not expose
+yet.
+
+**It implements `GET` and `HEAD`.** Which methods have handlers is a profile
+decision; the rule that chooses between `501` and `405` is not. An unrecognized
+method token is not implemented anywhere and answers `501`. A method this
+specification recognizes, for which this server has no handler, answers `405`.
+
+**Its bounds are numbers, and the numbers are its own.** The read buffer decides
+when a request becomes `414`, `431` or `413`; the idle deadline decides when
+silence becomes `408`; the keep-alive limit decides when a connection is told to
+close. That these bounds exist and are answered rather than hidden is the
+specification. The values are in
+[ARCHITECTURE.md](ARCHITECTURE.md) -- another implementation would choose
+different ones and still conform.
 
 ## Vocabulary
 
-What follows is read out of the source, not written beside it. Each table
-is an exhaustive switch somewhere in `src/http/`, so a value that is not
-here cannot reach the wire.
+Each table below is an exhaustive switch somewhere in `src/http/`, so a value
+that is not here cannot reach the wire.
 
-<!-- generated: vocabulary -->
-
-*Provisional. These tables were taken from the source by hand; the generator
-that will read them out of it is not in the repository yet, so nothing checks
-that they are current. The markers around this section exist for it to find.*
+The tables are transcribed from those switches by hand. Between releases nothing
+checks that they still match; the release gate is where they are confirmed, and
+the tag is what freezes them.
 
 ### Status
 
@@ -152,5 +175,3 @@ served.
 | `.jpg` | `image/jpeg` |
 | `.ico` | `image/x-icon` |
 | `.woff2` | `font/woff2` |
-
-<!-- end generated -->
