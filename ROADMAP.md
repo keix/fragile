@@ -32,6 +32,8 @@ A release may be cut only when, at that commit:
 - `zig fmt --check src/ build.zig` is clean
 - every step of the version is marked landed here
 - the compiler in `README.md` is the one `flake.lock` pins
+- the vocabulary in `docs/SPECIFICATION.md` matches the switches it is
+  transcribed from
 
 None of this is work done at release time. If the gate fails, the version had
 not landed, and the document was wrong to say so.
