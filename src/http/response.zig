@@ -335,3 +335,42 @@ test "serializeHeader: the header fits the buffer it is given" {
 
     try testing.expect(len < 256);
 }
+
+test "serializeHeader: no field is written that the specification does not list" {
+    // docs/SPECIFICATION.md names five response fields. This is the other half
+    // of that claim: the serializer writes the status line and those, and a
+    // field appearing here that is not there would be undocumented behaviour.
+    var buf: [256]u8 = undefined;
+
+    const representation = represent(.{ .slice = "" }, 1, .html);
+    const len = serializeHeader(representation, fixed, &buf, true);
+
+    var lines = std.mem.splitSequence(u8, buf[0..len], "\r\n");
+    _ = lines.next(); // the status line, which has no colon to read
+
+    while (lines.next()) |line| {
+        if (line.len == 0) continue;
+
+        const colon = std.mem.indexOfScalar(u8, line, ':').?;
+        const name = line[0..colon];
+
+        const listed = std.mem.eql(u8, name, "Content-Length") or
+            std.mem.eql(u8, name, "Date") or
+            std.mem.eql(u8, name, "Content-Type") or
+            std.mem.eql(u8, name, "Allow") or
+            std.mem.eql(u8, name, "Connection");
+
+        try testing.expect(listed);
+    }
+}
+
+test "serializeHeader: Allow appears on a 405 and nowhere else" {
+    var buf: [256]u8 = undefined;
+
+    const allowed = serializeHeader(rejectWithAllow(.method_not_allowed, "GET, HEAD"), fixed, &buf, true);
+    try testing.expect(std.mem.indexOf(u8, buf[0..allowed], "\r\nAllow: GET, HEAD") != null);
+
+    var other: [256]u8 = undefined;
+    const plain = serializeHeader(reject(.not_found), fixed, &other, true);
+    try testing.expect(std.mem.indexOf(u8, other[0..plain], "Allow") == null);
+}
