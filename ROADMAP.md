@@ -624,13 +624,13 @@ other way:
 | deviation | clause | status |
 | --- | --- | --- |
 | `Content-Length: +0` accepted; `1*DIGIT` | §6.2 | landed |
-| field-name accepts non-token characters | RFC 9110 §5.6.2 | |
+| field-name accepts non-token characters | RFC 9110 §5.6.2 | landed |
 
 And one is an answer of the wrong kind:
 
 | deviation | clause | status |
 | --- | --- | --- |
-| bare LF answered `408` after five seconds, not `400` | §2.2 | |
+| bare LF answered `408` after five seconds, not `400` | §2.2 | landed |
 
 The last deserves its own note. A message with bare LF line endings is malformed,
 and Fragile treats it as incomplete: it waits for a terminator that will never

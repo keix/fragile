@@ -13,6 +13,7 @@
 #   (no such file)                404 Not Found
 #   (method with no handler)      405 Method Not Allowed
 #   Incomplete + deadline         408 Request Timeout
+#   InvalidLineEnding             400 Bad Request
 #   InvalidPath                   400 Bad Request
 #   InvalidHeader                 400 Bad Request
 #   InvalidContentLength          400 Bad Request
@@ -227,6 +228,24 @@ check "tab after colon is valid"      "200" "$(status 'GET / HTTP/1.1\r\nHost:\t
 check "trailing OWS is trimmed"       "200" "$(status 'GET / HTTP/1.1\r\nHost: x  \r\nConnection: close\r\n\r\n')"
 
 echo ""
+
+echo ""
+echo "=== Line Endings (400) ==="
+
+# RFC 9112 2.2: the line terminator is CRLF. A recipient MAY recognize a bare
+# LF; Fragile does not. It is rejected now rather than waited on, since a
+# message with bare LF endings never produces the terminator being searched for.
+check "bare LF throughout"          "400" "$(status 'GET / HTTP/1.1\nHost: x\nConnection: close\n\n')"
+check "one bare LF among CRLFs"     "400" "$(status 'GET / HTTP/1.1\r\nHost: x\nConnection: close\r\n\r\n')"
+
+echo ""
+echo "=== Field Name (400) ==="
+
+# RFC 9110 5.6.2: field-name is a token. Delimiters are not tchar.
+check "parenthesis in field-name"   "400" "$(status 'GET / HTTP/1.1\r\nHost: x\r\nX(Bad): v\r\nConnection: close\r\n\r\n')"
+check "at sign in field-name"       "400" "$(status 'GET / HTTP/1.1\r\nHost: x\r\nX@Bad: v\r\nConnection: close\r\n\r\n')"
+check "comma in field-name"         "400" "$(status 'GET / HTTP/1.1\r\nHost: x\r\nX,Bad: v\r\nConnection: close\r\n\r\n')"
+check "tchar field-name accepted"   "200" "$(status 'GET / HTTP/1.1\r\nHost: x\r\nX-Ok_1.2: v\r\nConnection: close\r\n\r\n')"
 echo "=== Line Folding (400) ==="
 
 check "SP folding rejected" "400" "$(status 'GET / HTTP/1.1\r\nHost: x\r\nX-Test: a\r\nConnection: close\r\n continued\r\n\r\n')"

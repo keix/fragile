@@ -140,6 +140,7 @@ without appearing here.
 | reason | answered with |
 | --- | --- |
 | `Incomplete` | nothing -- not a rejection |
+| `InvalidLineEnding` | `bad_request` |
 | `InvalidPath` | `bad_request` |
 | `InvalidHeader` | `bad_request` |
 | `InvalidContentLength` | `bad_request` |
