@@ -85,6 +85,12 @@ served. An intermediate symlinked directory is still resolved; containing that
 needs `openat2` with `RESOLVE_BENEATH`, which this kernel layer does not expose
 yet.
 
+**It refuses `HTTP/1.0`.** RFC 9112 2.6 expects a 1.1 server to process a 1.0
+message. Fragile answers `505`: the request is well formed and the version is
+refused. This is the one place the profile is narrower than the RFC by
+intention rather than by oversight, and it is written here so the two can be
+told apart.
+
 **It implements `GET` and `HEAD`.** Which methods have handlers is a profile
 decision; the rule that chooses between `501` and `405` is not. An unrecognized
 method token is not implemented anywhere and answers `501`. A method this

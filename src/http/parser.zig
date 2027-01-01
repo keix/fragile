@@ -13,6 +13,7 @@ pub const http1 = @import("http1/parser.zig");
 pub const parse = http1.parse;
 pub const overflow = http1.overflow;
 pub const findHeader = http1.findHeader;
+pub const listContains = http1.listContains;
 
 pub const Request = http1.Request;
 pub const Method = http1.Method;

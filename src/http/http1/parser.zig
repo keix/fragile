@@ -234,6 +234,13 @@ fn parseContentLength(headers: []const u8) !?usize {
     const value = findHeader(headers, "Content-Length") orelse
         return null;
 
+    // RFC 9112 6.2: Content-Length = 1*DIGIT. parseInt accepts a leading sign,
+    // which is not a digit, so the digits are checked before it is asked.
+    if (value.len == 0) return error.InvalidContentLength;
+    for (value) |c| {
+        if (c < '0' or c > '9') return error.InvalidContentLength;
+    }
+
     return std.fmt.parseInt(usize, value, 10) catch
         return error.InvalidContentLength;
 }
@@ -245,6 +252,21 @@ fn hasLineFolding(headers: []const u8) bool {
         if (line.len == 0) continue;
         // Line folding: line starts with SP or HTAB
         if (line[0] == ' ' or line[0] == '\t') return true;
+    }
+
+    return false;
+}
+
+/// Whether a comma-separated field value contains `token`, case-insensitively.
+///
+/// RFC 9110 5.6.1: a list is elements separated by commas, each surrounded by
+/// optional whitespace. Comparing the whole value against one token misses
+/// every list with more than one element in it.
+pub fn listContains(value: []const u8, token: []const u8) bool {
+    var iter = std.mem.splitScalar(u8, value, ',');
+
+    while (iter.next()) |element| {
+        if (std.ascii.eqlIgnoreCase(trimOws(element), token)) return true;
     }
 
     return false;
@@ -678,4 +700,64 @@ test "message_len: a body is not confused with the message after it" {
 
     const second = try parse(stream[first.message_len..]);
     try testing.expectEqualStrings("/second", second.path);
+}
+
+test "listContains: a single element" {
+    try testing.expect(listContains("close", "close"));
+    try testing.expect(!listContains("keep-alive", "close"));
+}
+
+test "listContains: close anywhere in the list" {
+    // The defect: comparing the whole value against one token answered false
+    // for every one of these.
+    try testing.expect(listContains("keep-alive, close", "close"));
+    try testing.expect(listContains("close, upgrade", "close"));
+    try testing.expect(listContains("a, b, close, c", "close"));
+}
+
+test "listContains: case and surrounding whitespace do not matter" {
+    try testing.expect(listContains("Keep-Alive,  CLOSE  ", "close"));
+    try testing.expect(listContains("\tclose\t", "close"));
+}
+
+test "listContains: a token is matched whole, not as a substring" {
+    try testing.expect(!listContains("closely", "close"));
+    try testing.expect(!listContains("not-close", "close"));
+}
+
+test "listContains: empty elements are tolerated" {
+    // RFC 9110 5.6.1 allows empty list elements from legacy senders.
+    try testing.expect(listContains(", close,", "close"));
+    try testing.expect(!listContains(",,", "close"));
+}
+
+test "content-length: reject a signed value" {
+    // RFC 9112 6.2: Content-Length = 1*DIGIT. parseInt would take the sign.
+    try testing.expectError(error.InvalidContentLength, parse(
+        "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: +0\r\n\r\n",
+    ));
+    try testing.expectError(error.InvalidContentLength, parse(
+        "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: -1\r\n\r\n",
+    ));
+}
+
+test "content-length: reject anything that is not digits" {
+    try testing.expectError(error.InvalidContentLength, parse(
+        "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 0x10\r\n\r\n",
+    ));
+    try testing.expectError(error.InvalidContentLength, parse(
+        "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 1 1\r\n\r\n",
+    ));
+}
+
+test "content-length: reject an empty value" {
+    try testing.expectError(error.InvalidContentLength, parse(
+        "POST / HTTP/1.1\r\nHost: x\r\nContent-Length:\r\n\r\n",
+    ));
+}
+
+test "content-length: OWS around the digits is not part of them" {
+    const req = try parse("POST / HTTP/1.1\r\nHost: x\r\nContent-Length:  4 \r\n\r\ntest");
+
+    try testing.expectEqual(@as(?usize, 4), req.content_length);
 }

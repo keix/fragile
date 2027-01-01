@@ -582,7 +582,7 @@ accident while testing something else.
 **Done when:** two requests in one segment receive two responses, in order, with
 and without `Content-Length`.
 
-#### 3. Prove it on the wire -- landed
+#### 3. Prove it on the wire — landed
 
 `smoke.sh` gains pipelined pairs, both framings, and an ordering check.
 
@@ -601,7 +601,53 @@ That is the claim this version exists to restore, so it is checked on a socket.
 **Done when:** a pipelined request is answered in `smoke.sh`, and the suite fails
 if it stops being.
 
-#### 4. Cut the release
+#### 4. Close the deviations the freeze exposed
+
+Freezing the vocabulary meant reading the document against RFC 9112 rather than
+against the code, and six places came back where they disagree. They are not
+framing, so they are not what this version is named after. They are closed here
+anyway: a release that tags a specification should not tag one with six known
+deviations in it.
+
+Three of them are Fragile being wrong rather than strict. It rejects messages
+RFC 9112 calls well formed, which is the opposite of what Scope claims:
+
+| deviation | clause | status |
+| --- | --- | --- |
+| `Host:x` rejected -- OWS is optional | §5.2 | landed |
+| `Connection: keep-alive, close` ignored | §9.6 | landed |
+| absolute-form rejected, an explicit MUST | §3.2.2 | |
+
+Two are Fragile being looser than the RFC, which is the same failure facing the
+other way:
+
+| deviation | clause | status |
+| --- | --- | --- |
+| `Content-Length: +0` accepted; `1*DIGIT` | §6.2 | landed |
+| field-name accepts non-token characters | RFC 9110 §5.6.2 | |
+
+And one is an answer of the wrong kind:
+
+| deviation | clause | status |
+| --- | --- | --- |
+| bare LF answered `408` after five seconds, not `400` | §2.2 | |
+
+The last deserves its own note. A message with bare LF line endings is malformed,
+and Fragile treats it as incomplete: it waits for a terminator that will never
+arrive, and the deadline answers a timeout. The answer arrives, so v0.1 holds,
+but the reason is wrong and it costs five seconds to give. It is the same
+mistake, in a different place, as treating a following request as a body.
+
+`HTTP/1.0` answering `505` is not on the list. RFC 9112 §2.6 expects a 1.1 server
+to process it, so that one is a deliberate narrowing rather than an oversight --
+but it was implicit, and a deliberate deviation that nobody wrote down is
+indistinguishable from an accidental one. Profile names it.
+
+**Done when:** no message RFC 9112 calls well formed is rejected, nothing it
+forbids is accepted, and every remaining divergence is a named decision in
+Profile.
+
+#### 5. Cut the release
 
 The gate above is checked, and then three things are named in git.
 

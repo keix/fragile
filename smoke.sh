@@ -162,6 +162,19 @@ check "404 carries a Date" "1" "$(headers 'GET /nope HTTP/1.1\r\nHost: x\r\nConn
 check "Date agrees with the clock" "1" "$(headers 'GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n' | grep -c "^Date: $(LC_ALL=C date -u '+%a, %d %b %Y %H:%M')")"
 
 echo ""
+
+echo ""
+echo "=== Connection ==="
+
+# RFC 9110 7.6.1: Connection is a list of tokens. The close token has to be
+# found among the elements, not compared against the whole value.
+check "close honoured"              "1" "$(headers 'GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n' | grep -c '^Connection: close$')"
+check "close in a list honoured"    "1" "$(headers 'GET / HTTP/1.1\r\nHost: x\r\nConnection: keep-alive, close\r\n\r\n' | grep -c '^Connection: close$')"
+check "close is matched whole"      "0" "$(headers 'GET / HTTP/1.1\r\nHost: x\r\nConnection: closely\r\nContent-Length: 0\r\n\r\n' | grep -c '^Connection: close$')"
+
+# RFC 9112 6.2: Content-Length = 1*DIGIT.
+check "signed Content-Length"       "400" "$(status 'POST / HTTP/1.1\r\nHost: x\r\nContent-Length: +0\r\nConnection: close\r\n\r\n')"
+check "non-digit Content-Length"    "400" "$(status 'POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 0x10\r\nConnection: close\r\n\r\n')"
 echo "=== Unimplemented Methods (405) ==="
 
 check "POST" "405" "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:$PORT/)"
