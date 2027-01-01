@@ -651,7 +651,7 @@ And four are answers of the wrong kind:
 | bare LF answered `408` after five seconds, not `400` | §2.2 | landed |
 | a query was taken as part of the path, so every request carrying one answered `404` | §3.2.1 | landed |
 | a malformed request line answered `501` or `400` depending on where it broke | §3 | landed |
-| `Transfer-Encoding` beside `Content-Length` answered `501`, not the MUST-`400` | §6.1 | landed |
+| `Transfer-Encoding` beside `Content-Length` answered `501` rather than being rejected and closed | §6.1 | landed |
 | a malformed HTTP-version answered `505`, as though it were a version | §2.3 | landed |
 
 The last deserves its own note. A message with bare LF line endings is malformed,

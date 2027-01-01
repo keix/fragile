@@ -36,6 +36,8 @@ pub fn statusOf(err: Error) ?Status {
         error.InvalidRequestLine,
         error.FramingConflict,
         error.MalformedVersion,
+        error.ChunkedNotFinal,
+        error.InvalidChunk,
         error.InvalidPath,
         error.InvalidHeader,
         error.InvalidContentLength,

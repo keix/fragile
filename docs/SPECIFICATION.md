@@ -54,6 +54,7 @@ The following are in scope:
 - Content-Length handling
 - Message completeness validation
 - Message framing within a stream (pipelined requests)
+- The `chunked` transfer coding (RFC 9112 §7.1), which a recipient MUST read
 - Response serialization
 - Representation metadata (`Content-Type`, `Date`)
 - Response fields the wire requires (`Allow` on a 405)
@@ -64,7 +65,7 @@ The following are out of scope:
 - HTTP semantics (RFC 9110), beyond the two clauses named above
 - Caching (RFC 9111)
 - Content interpretation (e.g. JSON, form, multipart)
-- Transfer encodings (e.g. chunked)
+- Transfer codings other than `chunked` (e.g. `gzip`)
 
 Scope defines the protocol boundary, not the architecture.
 
@@ -182,6 +183,8 @@ without appearing here.
 | `InvalidRequestLine` | `bad_request` |
 | `FramingConflict` | `bad_request` |
 | `MalformedVersion` | `bad_request` |
+| `ChunkedNotFinal` | `bad_request` |
+| `InvalidChunk` | `bad_request` |
 | `InvalidPath` | `bad_request` |
 | `InvalidHeader` | `bad_request` |
 | `InvalidContentLength` | `bad_request` |

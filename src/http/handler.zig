@@ -160,6 +160,7 @@ test "dispatch: a method with no handler is answered 405 with Allow" {
         .content_length = null,
         .body = "",
         .headers = "",
+        .chunked = false,
         .message_len = 0,
     }, &scratch);
 
@@ -176,6 +177,7 @@ fn request(method: Method, path: []const u8) Request {
         .content_length = null,
         .body = "",
         .headers = "",
+        .chunked = false,
         .message_len = 0,
     };
 }

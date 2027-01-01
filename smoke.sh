@@ -16,6 +16,8 @@
 #   InvalidLineEnding             400 Bad Request
 #   InvalidRequestLine            400 Bad Request
 #   FramingConflict               400 Bad Request
+#   ChunkedNotFinal               400 Bad Request
+#   InvalidChunk                  400 Bad Request
 #   InvalidPath                   400 Bad Request
 #   InvalidHeader                 400 Bad Request
 #   InvalidContentLength          400 Bad Request
@@ -63,6 +65,15 @@ check() {
         echo "    actual:   $actual"
         FAIL=$((FAIL + 1))
     fi
+}
+
+# Every status code from one connection, in order.
+#
+# Wrapped in timeout: a server that stops answering the second request would
+# otherwise hold the connection open and stall the suite instead of failing it.
+sequence() {
+    printf "$1" | timeout 8 nc -w5 127.0.0.1 $PORT 2>/dev/null | tr -d '\r' |
+        sed -n 's/^HTTP\/[0-9.]* \([0-9]*\).*/\1/p' | tr '\n' ' ' | sed 's/ *$//'
 }
 
 # Helper: extract status code from raw response
@@ -227,12 +238,36 @@ check "duplicate Content-Length" "400" "$(status 'POST / HTTP/1.1\r\nHost: x\r\n
 check "invalid Content-Length" "400" "$(status 'POST / HTTP/1.1\r\nHost: x\r\nContent-Length: abc\r\nConnection: close\r\n\r\n')"
 
 echo ""
-echo "=== Transfer-Encoding (501) ==="
+echo "=== Transfer-Encoding ==="
 
-check "chunked rejected" "501" "$(status 'POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n')"
-# RFC 9112 6.1: Transfer-Encoding beside Content-Length is a framing conflict
-# and a request smuggling signal. 400 outranks the 501 for an unknown coding.
+# RFC 9112 6.1: a server MAY reject a request carrying both, and MUST close the
+# connection after answering one either way. Fragile rejects.
 check "TE beside Content-Length"    "400" "$(status 'POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 5\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\nhello')"
+
+echo ""
+echo "=== Chunked ==="
+
+# RFC 9112 7.1: a recipient MUST be able to parse and decode the chunked
+# transfer coding. The framing is read; POST has no handler, so 405 is as far
+# as the request gets -- which is further than the 501 it used to get.
+check "chunked is read"          "405" "$(status 'POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n5\r\nhello\r\n0\r\n\r\n')"
+check "chunked with a trailer"   "405" "$(status 'POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n2\r\nhi\r\n0\r\nX-T: v\r\n\r\n')"
+check "chunk extensions"         "405" "$(status 'POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n2;a=b\r\nhi\r\n0\r\n\r\n')"
+
+# 6.3 bullet 4: if chunked is not the final coding the length cannot be
+# determined, and the server MUST respond 400.
+check "chunked not final"        "400" "$(status 'POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked, gzip\r\nConnection: close\r\n\r\n')"
+check "a coding that is not chunked" "400" "$(status 'POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: gzip\r\nConnection: close\r\n\r\n')"
+
+# chunked is final and readable, but this server understands nothing under it.
+check "a coding under chunked"   "501" "$(status 'POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: gzip, chunked\r\nConnection: close\r\n\r\n0\r\n\r\n')"
+check "chunked takes no parameters" "400" "$(status 'POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked;q=1\r\nConnection: close\r\n\r\n0\r\n\r\n')"
+check "a chunk size that is not hex" "400" "$(status 'POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\nzz\r\nhi\r\n0\r\n\r\n')"
+check "a chunk not ended by CRLF" "400" "$(status 'POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n2\r\nhiXX0\r\n\r\n')"
+
+# The body is framed, so the message after it is found.
+check "a message after a chunked one" "404 200" \
+    "$(sequence 'POST /a HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nhi\r\n0\r\n\r\nGET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n')"
 
 echo ""
 echo "=== Header Field Syntax ==="
@@ -287,14 +322,6 @@ echo "=== Framing ==="
 # RFC 9112 9.3 permits a client to send its next request without waiting.
 # A message ends where its framing says it ends; the bytes after it are the
 # next message, and they are answered too.
-#
-# Every status code from one connection, in order.
-# Wrapped in timeout: a server that stops answering the second request would
-# otherwise hold the connection open and stall the suite instead of failing it.
-sequence() {
-    printf "$1" | timeout 8 nc -w5 127.0.0.1 $PORT 2>/dev/null | tr -d '\r' |
-        sed -n 's/^HTTP\/[0-9.]* \([0-9]*\).*/\1/p' | tr '\n' ' ' | sed 's/ *$//'
-}
 
 check "pipelined pair" "200 404" \
     "$(sequence 'GET / HTTP/1.1\r\nHost: x\r\n\r\nGET /nope HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n')"
