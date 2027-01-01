@@ -336,7 +336,7 @@ assembled untyped.
 **Done when:** no `200` leaves without a `Content-Type`, and a file whose
 extension is not in the table is not served.
 
-#### 2. Say when
+#### 2. Say when — landed
 
 `net/sys/time.zig` gains the wall clock; `http/date.zig` formats an IMF-fixdate
 from it. Pure function, fixed width, no allocation — a civil-date conversion and

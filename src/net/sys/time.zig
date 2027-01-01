@@ -15,6 +15,17 @@ const std = @import("std");
 const linux = std.os.linux;
 const errno = @import("errno.zig");
 
+/// Seconds on the wall clock, since the Unix epoch.
+///
+/// Answers "when is it" and nothing else. It can step, so it must never be
+/// used for a deadline -- that is what `nowMs` is for.
+pub fn wallSeconds() i64 {
+    var ts: linux.timespec = undefined;
+    errno.expect(linux.clock_gettime(.REALTIME, &ts)) catch unreachable;
+
+    return @intCast(ts.sec);
+}
+
 /// Milliseconds on a monotonic clock.
 ///
 /// The epoch is unspecified, so only differences are meaningful. The clock is
@@ -53,4 +64,18 @@ test "nowMs: advances" {
     while (nowMs() == start and spins < 1 << 30) : (spins += 1) {}
 
     try testing.expect(nowMs() > start);
+}
+
+test "wallSeconds: is a plausible wall clock" {
+    // Anything before 2020 or after 2100 means the clock is not the wall clock.
+    const t = wallSeconds();
+
+    try testing.expect(t > 1577836800);
+    try testing.expect(t < 4102444800);
+}
+
+test "wallSeconds: and nowMs are different clocks" {
+    // The monotonic epoch is boot; the wall epoch is 1970. Confusing them is
+    // how a deadline ends up moved by NTP.
+    try testing.expect(@as(u64, @intCast(wallSeconds())) != nowMs() / 1000);
 }

@@ -11,6 +11,7 @@
 
 pub const Status = @import("status.zig").Status;
 pub const MediaType = @import("media.zig").MediaType;
+const date = @import("date.zig");
 
 pub const Body = union(enum) {
     slice: []const u8,
@@ -86,6 +87,7 @@ const status_lines = struct {
     }
 };
 
+const date_prefix = "\r\nDate: ";
 const content_type_prefix = "\r\nContent-Type: ";
 const suffix_keepalive = "\r\n\r\n";
 const suffix_close = "\r\nConnection: close\r\n\r\n";
@@ -93,8 +95,9 @@ const suffix_close = "\r\nConnection: close\r\n\r\n";
 /// Serialize header only (body sent via writev or sendfile).
 ///
 /// Takes the whole Response so the declared type cannot drift from the body it
-/// describes.
-pub inline fn serializeHeader(res: Response, out: []u8, close: bool) usize {
+/// describes, and takes the time rather than reading it: this file has no
+/// clock, and the loop already owns one.
+pub inline fn serializeHeader(res: Response, wall_seconds: i64, out: []u8, close: bool) usize {
     var pos: usize = 0;
 
     const status_line = status_lines.get(res.status);
@@ -102,6 +105,13 @@ pub inline fn serializeHeader(res: Response, out: []u8, close: bool) usize {
     pos += status_line.len;
 
     pos += writeInt(out[pos..], res.content_length);
+
+    // RFC 9110 6.6.1: an origin server with a clock sends Date in every 2xx
+    // and 4xx. Fragile has a clock, and sends it in all of them.
+    @memcpy(out[pos..][0..date_prefix.len], date_prefix);
+    pos += date_prefix.len;
+    date.write(out[pos..][0..date.len], wall_seconds);
+    pos += date.len;
 
     if (res.media) |media| {
         @memcpy(out[pos..][0..content_type_prefix.len], content_type_prefix);
@@ -174,13 +184,18 @@ inline fn writeInt(buf: []u8, value: usize) usize {
 const std = @import("std");
 const testing = std.testing;
 
+/// A fixed instant, so the expected bytes below are exact.
+/// "Sun, 06 Nov 1994 08:49:37 GMT" -- the example from RFC 9110.
+const fixed = 784111777;
+
 test "serializeHeader: a representation declares its type" {
     var buf: [256]u8 = undefined;
     const res = represent(.{ .slice = "" }, 1234, .html);
-    const len = serializeHeader(res, &buf, false);
+    const len = serializeHeader(res, fixed, &buf, false);
 
     try testing.expectEqualStrings(
         "HTTP/1.1 200 OK\r\nContent-Length: 1234\r\n" ++
+            "Date: Sun, 06 Nov 1994 08:49:37 GMT\r\n" ++
             "Content-Type: text/html; charset=utf-8\r\n\r\n",
         buf[0..len],
     );
@@ -189,10 +204,11 @@ test "serializeHeader: a representation declares its type" {
 test "serializeHeader: type and close are separate dimensions" {
     var buf: [256]u8 = undefined;
     const res = represent(.{ .slice = "" }, 5, .png);
-    const len = serializeHeader(res, &buf, true);
+    const len = serializeHeader(res, fixed, &buf, true);
 
     try testing.expectEqualStrings(
         "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n" ++
+            "Date: Sun, 06 Nov 1994 08:49:37 GMT\r\n" ++
             "Content-Type: image/png\r\nConnection: close\r\n\r\n",
         buf[0..len],
     );
@@ -200,10 +216,11 @@ test "serializeHeader: type and close are separate dimensions" {
 
 test "serializeHeader: a rejection declares no type" {
     var buf: [256]u8 = undefined;
-    const len = serializeHeader(reject(.not_found), &buf, true);
+    const len = serializeHeader(reject(.not_found), fixed, &buf, true);
 
     try testing.expectEqualStrings(
-        "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n" ++
+            "Date: Sun, 06 Nov 1994 08:49:37 GMT\r\nConnection: close\r\n\r\n",
         buf[0..len],
     );
 }
@@ -213,7 +230,7 @@ test "serializeHeader: every status serializes" {
         const status = @field(Status, field);
 
         var buf: [256]u8 = undefined;
-        const len = serializeHeader(reject(status), &buf, true);
+        const len = serializeHeader(reject(status), fixed, &buf, true);
 
         // The status line carries the code, and the header is terminated.
         try testing.expect(len > 0);
@@ -228,7 +245,7 @@ test "serializeHeader: every media type serializes" {
 
         var buf: [256]u8 = undefined;
         const res = represent(.{ .slice = "" }, 0, kind);
-        const len = serializeHeader(res, &buf, false);
+        const len = serializeHeader(res, fixed, &buf, false);
 
         try testing.expect(std.mem.indexOf(u8, buf[0..len], kind.name()) != null);
     }
@@ -275,4 +292,24 @@ test "writeInt: multiple digits" {
     var buf: [20]u8 = undefined;
     const len = writeInt(&buf, 12345);
     try testing.expectEqualStrings("12345", buf[0..len]);
+}
+
+test "serializeHeader: every response carries a Date" {
+    // 2xx and 4xx are required to; Fragile sends it in all of them.
+    inline for (@typeInfo(Status).@"enum".field_names) |field| {
+        var buf: [256]u8 = undefined;
+        const len = serializeHeader(reject(@field(Status, field)), fixed, &buf, true);
+
+        try testing.expect(std.mem.indexOf(u8, buf[0..len], "\r\nDate: ") != null);
+    }
+}
+
+test "serializeHeader: the header fits the buffer it is given" {
+    // header_buf is 1 KiB. The longest header is the longest status line plus
+    // a Date plus the longest media type plus the close suffix.
+    var buf: [256]u8 = undefined;
+    const res = represent(.{ .slice = "" }, std.math.maxInt(usize), .javascript);
+    const len = serializeHeader(res, fixed, &buf, true);
+
+    try testing.expect(len < 256);
 }

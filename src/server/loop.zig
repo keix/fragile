@@ -63,6 +63,10 @@ pub const Loop = struct {
     handler: Handler,
     ctx: Context,
 
+    /// The wall clock as of the current wakeup. Used for Date, never for a
+    /// deadline: deadlines use the monotonic clock.
+    wall_seconds: i64,
+
     /// Connection slots. Mapped once at init, released at deinit.
     /// Not inline: the table is megabytes wide and must not live on the stack.
     connections: []?Connection,
@@ -87,6 +91,7 @@ pub const Loop = struct {
             .listener = listener,
             .handler = h,
             .ctx = ctx,
+            .wall_seconds = sys_time.wallSeconds(),
             .connections = connections,
         };
     }
@@ -105,6 +110,7 @@ pub const Loop = struct {
             // One reading per wakeup. Every connection touched in this batch
             // shares it, so the clock is read once, not once per event.
             const now = sys_time.nowMs();
+            self.wall_seconds = sys_time.wallSeconds();
 
             for (events[0..n]) |ev| {
                 if (ev.data.fd == self.listener.fd) {
@@ -286,7 +292,7 @@ pub const Loop = struct {
         if (conn.requests_served >= MAX_REQUESTS_PER_CONN) {
             conn.keep_alive = false;
         }
-        response_writer.prepare(conn, res, !conn.keep_alive);
+        response_writer.prepare(conn, res, self.wall_seconds, !conn.keep_alive);
         conn.state = .writing;
         self.handleWritable(conn);
     }

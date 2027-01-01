@@ -91,6 +91,22 @@ check "rejection declares no type" "" "$(curl -s -o /dev/null -w '%{content_type
 rm -f public/smoke.unknown public/smoke-noext
 
 echo ""
+echo "=== Date ==="
+
+# RFC 9110 6.6.1: an origin server with a clock sends Date in every 2xx and
+# 4xx. It is IMF-fixdate, fixed width, GMT.
+fixdate='^Date: (Mon|Tue|Wed|Thu|Fri|Sat|Sun), [0-9]{2} (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) [0-9]{4} [0-9]{2}:[0-9]{2}:[0-9]{2} GMT$'
+
+headers() {
+    printf "$1" | nc -w2 127.0.0.1 $PORT 2>/dev/null | tr -d '\r'
+}
+
+check "200 carries a Date" "1" "$(headers 'GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n' | grep -cE "$fixdate")"
+check "400 carries a Date" "1" "$(headers 'GET / HTTP/1.1\r\n\r\n' | grep -cE "$fixdate")"
+check "404 carries a Date" "1" "$(headers 'GET /nope HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n' | grep -cE "$fixdate")"
+check "Date agrees with the clock" "1" "$(headers 'GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n' | grep -c "^Date: $(LC_ALL=C date -u '+%a, %d %b %Y %H:%M')")"
+
+echo ""
 echo "=== Unimplemented Methods (405) ==="
 
 check "POST" "405" "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:$PORT/)"
