@@ -43,6 +43,15 @@ const MAX_EVENTS = 2048;
 const MAX_CONNECTIONS = 2048;
 const MAX_REQUESTS_PER_CONN = 800;
 
+/// Upper bound on any connection's descriptor, so fd can index a table.
+///
+/// Descriptors are handed out lowest-first, and a worker never holds more than
+/// MAX_CONNECTIONS of them plus the few it inherited (stdio, the listener, the
+/// epoll fd, and whatever the parent left open). The ceiling covers both with
+/// room to spare; a descriptor past it is closed rather than tracked, which the
+/// bound says cannot happen and the guard makes safe if it ever does.
+const FD_CEILING = MAX_CONNECTIONS + 256;
+
 /// How long a connection may go without an event before it is answered and
 /// released. A connection that is silent this long is not making progress.
 const IDLE_TIMEOUT_MS = 5000;
@@ -99,6 +108,12 @@ pub const Loop = struct {
     /// Not inline: the table is megabytes wide and must not live on the stack.
     connections: []?Connection,
 
+    /// fd -> slot, so an event finds its connection by indexing rather than
+    /// scanning the table. Stores `slot + 1`, so a zero-filled map reads as all
+    /// empty, the same convention the connection table keeps. Zero means no
+    /// connection holds that descriptor.
+    fd_slot: []u32,
+
     const READ_EVENTS = EPOLL.IN | EPOLL.HUP | EPOLL.ERR;
     const WRITE_EVENTS = EPOLL.OUT | EPOLL.HUP | EPOLL.ERR;
 
@@ -108,6 +123,10 @@ pub const Loop = struct {
         // Left untouched so pages fault in as connections arrive.
         const connections = try sys_mem.mapSlice(?Connection, MAX_CONNECTIONS);
         errdefer sys_mem.unmapSlice(?Connection, connections);
+
+        // Zero-filled, so every descriptor starts owning no slot.
+        const fd_slot = try sys_mem.mapSlice(u32, FD_CEILING);
+        errdefer sys_mem.unmapSlice(u32, fd_slot);
 
         var ep = try Epoll.init();
         errdefer ep.deinit();
@@ -121,12 +140,14 @@ pub const Loop = struct {
             .ctx = ctx,
             .wall_seconds = sys_time.wallSeconds(),
             .connections = connections,
+            .fd_slot = fd_slot,
         };
     }
 
     pub fn deinit(self: *Loop) void {
         self.epoll.deinit();
         sys_mem.unmapSlice(?Connection, self.connections);
+        sys_mem.unmapSlice(u32, self.fd_slot);
     }
 
     pub fn run(self: *Loop) void {
@@ -161,11 +182,21 @@ pub const Loop = struct {
             const fd = self.listener.accept() catch return;
             if (fd == null) return;
 
-            if (self.findSlot()) |slot| {
-                slot.* = Connection.init(fd.?, now);
+            // A descriptor past the ceiling cannot index the map. The bound
+            // says it will not happen; closing rather than tracking keeps it
+            // safe if it ever does.
+            if (fd.? < 0 or fd.? >= FD_CEILING) {
+                sys_fd.close(fd.?);
+                continue;
+            }
+
+            if (self.findSlot()) |index| {
+                self.connections[index] = Connection.init(fd.?, now);
+                self.fd_slot[@intCast(fd.?)] = @intCast(index + 1);
                 self.epoll.add(fd.?, READ_EVENTS) catch {
                     sys_fd.close(fd.?);
-                    slot.* = null;
+                    self.connections[index] = null;
+                    self.fd_slot[@intCast(fd.?)] = 0;
                 };
             } else {
                 sys_fd.close(fd.?);
@@ -372,28 +403,32 @@ pub const Loop = struct {
         self.epoll.del(fd) catch {};
         conn.close();
 
-        for (self.connections) |*slot| {
-            if (slot.*) |*c| {
-                if (c.fd == fd) {
-                    slot.* = null;
-                    return;
-                }
-            }
+        // The map knows which slot without a scan. Clear it first: the slot is
+        // freed below, and a later accept may take it for a new descriptor.
+        if (fd >= 0 and fd < FD_CEILING) {
+            const encoded = self.fd_slot[@intCast(fd)];
+            self.fd_slot[@intCast(fd)] = 0;
+            if (encoded != 0) self.connections[encoded - 1] = null;
         }
     }
 
-    fn findSlot(self: *Loop) ?*?Connection {
-        for (self.connections) |*slot| {
-            if (slot.* == null) return slot;
+    fn findSlot(self: *Loop) ?usize {
+        for (self.connections, 0..) |slot, i| {
+            if (slot == null) return i;
         }
         return null;
     }
 
+    /// The connection a descriptor belongs to, by indexing rather than
+    /// scanning. `fd_slot` stores `slot + 1`; zero means none. The stored fd
+    /// is checked against the event's: a descriptor closed and not yet reused
+    /// leaves a zero, and one reused by another slot will not match here.
     fn findConnection(self: *Loop, fd: i32) ?*Connection {
-        for (self.connections) |*slot| {
-            if (slot.*) |*conn| {
-                if (conn.fd == fd) return conn;
-            }
+        if (fd < 0 or fd >= FD_CEILING) return null;
+        const encoded = self.fd_slot[@intCast(fd)];
+        if (encoded == 0) return null;
+        if (self.connections[encoded - 1]) |*conn| {
+            if (conn.fd == fd) return conn;
         }
         return null;
     }
@@ -417,6 +452,33 @@ test "connection table: fresh mapping reads as empty slots" {
 
 test "connection table: does not live on the stack" {
     try testing.expect(@sizeOf(Loop) < 1024);
+}
+
+test "findConnection: indexes by fd, and a stale descriptor finds nothing" {
+    // Only the two tables findConnection reads are set; the rest of the loop
+    // is not needed to exercise the lookup.
+    var loop: Loop = undefined;
+    loop.connections = try sys_mem.mapSlice(?Connection, 8);
+    defer sys_mem.unmapSlice(?Connection, loop.connections);
+    loop.fd_slot = try sys_mem.mapSlice(u32, FD_CEILING);
+    defer sys_mem.unmapSlice(u32, loop.fd_slot);
+
+    // Empty map: no descriptor owns a slot.
+    try testing.expect(loop.findConnection(5) == null);
+
+    // fd 5 lives in slot 3. The map stores slot + 1.
+    loop.connections[3] = Connection.init(5, 0);
+    loop.fd_slot[5] = 3 + 1;
+    try testing.expectEqual(&loop.connections[3].?, loop.findConnection(5).?);
+
+    // Out of range, either side, is not a descriptor the map can hold.
+    try testing.expect(loop.findConnection(-1) == null);
+    try testing.expect(loop.findConnection(FD_CEILING) == null);
+
+    // The slot the map points at now holds a different descriptor -- reused
+    // after a close. The fd check rejects it rather than returning a stranger.
+    loop.connections[3].?.fd = 9;
+    try testing.expect(loop.findConnection(5) == null);
 }
 
 test "expiryOf: an unfinished request is owed an answer" {
