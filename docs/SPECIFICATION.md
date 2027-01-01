@@ -98,7 +98,11 @@ intention rather than by oversight, and it is written here so the two can be
 told apart.
 
 **It implements `GET` and `HEAD`.** Which methods have handlers is a profile
-decision; the rule that chooses between `501` and `405` is not. An unrecognized
+decision; the rule that chooses between `501`, `405` and `404` is not. A method
+nobody implements answers `501`. A method this server has no handler for answers
+`405` when the target is a resource it holds, and `404` when it is not -- since
+`405` and its `Allow` both speak about a resource, and neither can speak about
+one that is absent. An unrecognized
 method token is not implemented anywhere and answers `501`. A method this
 specification recognizes, for which this server has no handler, answers `405`.
 

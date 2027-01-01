@@ -53,9 +53,30 @@ pub const Handler = *const fn (*Context, Request, []u8) Response;
 /// Dispatch requests to services.
 /// Routing only. No logic. Does not grow with features.
 pub fn dispatch(ctx: *Context, req: Request, scratch: []u8) Response {
-    const handler = table.get(req.method) orelse return method_not_allowed;
-    return handler(ctx, req, scratch);
+    if (table.get(req.method)) |handler| return handler(ctx, req, scratch);
+
+    // RFC 9110 15.5.6: a 405 says the method is not supported *by the target
+    // resource*, and Allow lists what that resource does support. Neither
+    // statement can be made about a resource that is not there -- and GET
+    // answers 404 for it, so a 405 would contradict GET about the same URI.
+    if (addressesResource(req) and get_service.handleHead(ctx, req).status != .ok) {
+        return not_found;
+    }
+
+    return method_not_allowed;
 }
+
+/// Whether the request-target names a resource rather than the server itself.
+///
+/// The asterisk-form addresses the server (RFC 9112 3.2.4) and the
+/// authority-form a tunnel endpoint (3.2.3). Neither is a resource whose
+/// absence could be reported, so neither is looked up.
+fn addressesResource(req: Request) bool {
+    if (req.method == .CONNECT) return false;
+    return !@import("std").mem.eql(u8, req.path, "*");
+}
+
+const not_found: Response = @import("response.zig").reject(.not_found);
 
 /// The methods this dispatcher has handlers for, as a field value.
 ///
@@ -112,6 +133,7 @@ fn handleHead(ctx: *Context, req: Request, scratch: []u8) Response {
 
 const std = @import("std");
 const testing = std.testing;
+const Status = @import("status.zig").Status;
 
 test "allowed_methods: derived from the table, in declaration order" {
     try testing.expectEqualStrings("GET, HEAD", allowed_methods);
@@ -141,6 +163,44 @@ test "dispatch: a method with no handler is answered 405 with Allow" {
         .message_len = 0,
     }, &scratch);
 
-    try testing.expectEqual(@import("status.zig").Status.method_not_allowed, res.status);
+    try testing.expectEqual(Status.method_not_allowed, res.status);
     try testing.expectEqualStrings("GET, HEAD", res.allow.?);
+}
+
+fn request(method: Method, path: []const u8) Request {
+    return .{
+        .method = method,
+        .path = path,
+        .protocol = .http11,
+        .host = "x",
+        .content_length = null,
+        .body = "",
+        .headers = "",
+        .message_len = 0,
+    };
+}
+
+test "dispatch: a missing resource answers 404 whatever the method" {
+    // 405 says a method is not supported by the target resource, and Allow
+    // names what that resource supports. Neither can be said of a resource
+    // that is not there, and GET answers 404 for it.
+    var ctx = Context{};
+    var scratch: [64]u8 = undefined;
+
+    for ([_]Method{ .GET, .HEAD, .POST, .PUT, .DELETE, .OPTIONS, .TRACE }) |method| {
+        const res = dispatch(&ctx, request(method, "/nope-for-certain"), &scratch);
+
+        try testing.expectEqual(Status.not_found, res.status);
+        try testing.expectEqual(@as(?[]const u8, null), res.allow);
+    }
+}
+
+test "addressesResource: the server itself is not one" {
+    // The asterisk-form addresses the server and the authority-form a tunnel
+    // endpoint. Looking either up on disk would answer a question nobody asked.
+    try testing.expect(!addressesResource(request(.OPTIONS, "*")));
+    try testing.expect(!addressesResource(request(.CONNECT, "example.com:443")));
+
+    try testing.expect(addressesResource(request(.POST, "/")));
+    try testing.expect(addressesResource(request(.PUT, "/a.html")));
 }
