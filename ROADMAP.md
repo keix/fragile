@@ -171,8 +171,10 @@ Extend `status.zig` and the templates in `response.zig`.
 | `InvalidProtocol` | 505 HTTP Version Not Supported |
 | `Incomplete` | none — not a rejection |
 
-`InvalidRequestLine` was removed later, for having no producer at all. v0.2
-step 3 explains how that was found.
+`InvalidRequestLine` was removed in v0.2 step 3 for having no producer at all,
+and reinstated in v0.3 step 4 when one appeared: a request line that does not
+divide into three words is malformed, which is not the same as a method nobody
+implements.
 
 `statusOf` returns `?Status`. `null` says the message is incomplete, not
 invalid, and more bytes may complete it. The loop acts on the absence of a
@@ -604,7 +606,9 @@ if it stops being.
 #### 4. Close the deviations the freeze exposed — landed
 
 Freezing the vocabulary meant reading the document against RFC 9112 rather than
-against the code, and eight places came back where they disagree. They are not
+against the code, and ten places came back where they disagree. Three of those
+were found by asking the same question a second time, after the first eight were
+closed -- which is its own finding about how much one pass is worth. They are not
 framing, so they are not what this version is named after. They are closed here
 anyway: a release that tags a specification should not tag one with known
 deviations in it.
@@ -627,12 +631,14 @@ other way:
 | field-name accepts non-token characters | RFC 9110 §5.6.2 | landed |
 | a fragment in the request-target served as part of a filename | §3.2.2 | landed |
 
-And two are answers of the wrong kind:
+And four are answers of the wrong kind:
 
 | deviation | clause | status |
 | --- | --- | --- |
 | bare LF answered `408` after five seconds, not `400` | §2.2 | landed |
 | a query was taken as part of the path, so every request carrying one answered `404` | §3.2.1 | landed |
+| a malformed request line answered `501` or `400` depending on where it broke | §3 | landed |
+| `Transfer-Encoding` beside `Content-Length` answered `501`, not the MUST-`400` | §6.1 | landed |
 
 The last deserves its own note. A message with bare LF line endings is malformed,
 and Fragile treats it as incomplete: it waits for a terminator that will never

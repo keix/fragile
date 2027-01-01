@@ -14,6 +14,8 @@
 #   (method with no handler)      405 Method Not Allowed
 #   Incomplete + deadline         408 Request Timeout
 #   InvalidLineEnding             400 Bad Request
+#   InvalidRequestLine            400 Bad Request
+#   FramingConflict               400 Bad Request
 #   InvalidPath                   400 Bad Request
 #   InvalidHeader                 400 Bad Request
 #   InvalidContentLength          400 Bad Request
@@ -214,6 +216,9 @@ echo ""
 echo "=== Transfer-Encoding (501) ==="
 
 check "chunked rejected" "501" "$(status 'POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n')"
+# RFC 9112 6.1: Transfer-Encoding beside Content-Length is a framing conflict
+# and a request smuggling signal. 400 outranks the 501 for an unknown coding.
+check "TE beside Content-Length"    "400" "$(status 'POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 5\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\nhello')"
 
 echo ""
 echo "=== Header Field Syntax ==="
@@ -256,6 +261,9 @@ echo "=== Request Line (400) ==="
 
 check "double SP after method" "400" "$(status 'GET  / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n')"
 check "double SP before proto" "400" "$(status 'GET /  HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n')"
+check "request line of one word"    "400" "$(status 'GET\r\nHost: x\r\nConnection: close\r\n\r\n')"
+check "request line of two words"   "400" "$(status 'GET /\r\nHost: x\r\nConnection: close\r\n\r\n')"
+check "empty line before it"        "400" "$(status '\r\nGET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n')"
 check "path without leading slash" "400" "$(status 'GET foo HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n')"
 check "control char in path" "400" "$(status 'GET /a\x01b HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n')"
 
