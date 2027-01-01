@@ -11,7 +11,7 @@
   --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
   --sans: ui-sans-serif, system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
 
-  --wide: 96rem;   /* everything: prose included */
+  --wide: 72rem;   /* everything: prose included */
 }
 
 * { box-sizing: border-box; }
@@ -30,8 +30,8 @@ body {
 header, main, footer { max-width: var(--wide); margin: 0 auto; }
 
 /* ---- the lockup ---------------------------------------------------- */
-/* The wordmark sits against the same boundary the favicon draws: bytes on
-   one side, what got through on the other. */
+/* The wordmark sits against the boundary: bytes on one side, what got through
+   on the other. The pink rule is the whole of it. */
 
 header { padding: 5rem 0 4rem; }
 
@@ -151,12 +151,14 @@ pre .c { color: var(--dim); }
   margin-bottom: 1rem;
 }
 
+/* Every row pads the same, whether it is a probe or the placeholder. */
+.probes > * { padding: 1.1rem 1.75rem; margin: 0; }
+
 .probe {
   display: grid;
-  grid-template-columns: 22rem minmax(0, 1fr) auto;
+  grid-template-columns: 14rem minmax(0, 1fr) auto;
   gap: 0 2.5rem;
   align-items: baseline;
-  padding: 1.1rem 1.75rem;
   border-bottom: 1px solid var(--rule);
   font-size: 0.82rem;
 }
@@ -168,8 +170,6 @@ pre .c { color: var(--dim); }
 .probe .got { font-family: var(--mono); font-weight: 700; white-space: nowrap; text-align: right; }
 .probe .got.refused { color: var(--pink); }
 .probe .got.served { color: var(--ok); }
-
-.probes > p { padding: 1.1rem 1.75rem; margin: 0; }
 
 @media (max-width: 54rem) {
   .probe { grid-template-columns: minmax(0, 1fr) auto; }
