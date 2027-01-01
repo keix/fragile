@@ -38,6 +38,8 @@ pub const Error = error{
     DuplicateHost,
     DuplicateContentLength,
     MalformedVersion,
+    ChunkedNotFinal,
+    InvalidChunk,
     TransferEncodingNotSupported,
     ObsoleteLineFolding,
 };
@@ -127,23 +129,46 @@ pub fn parse(buf: []const u8) Error!Request {
     const content_length = parseContentLength(headers_buf) catch
         return error.InvalidContentLength;
 
-    // Transfer-Encoding: not supported, and not permitted beside a
-    // Content-Length. RFC 9112 6.1 makes the pair a MUST-400 and names it as a
-    // request smuggling signal, which outranks the 501 an unsupported coding
-    // would otherwise be answered with.
-    if (findHeader(headers_buf, "Transfer-Encoding") != null) {
+    // Transfer-Encoding decides the framing, and RFC 9112 is specific about
+    // each case (6.1, 6.3 bullet 4, 7.1):
+    //
+    //   with Content-Length   the framing is ambiguous; reject and close
+    //   chunked last          read the chunked body
+    //   chunked not last      the length cannot be determined: MUST 400
+    //   chunked with a        the coding defines no parameters, so their
+    //     parameter           presence SHOULD be an error
+    //   any other coding      not understood: 501
+    var chunked = false;
+    var body_end = body_start + (content_length orelse 0);
+
+    if (findHeader(headers_buf, "Transfer-Encoding")) |te| {
         if (content_length != null) return error.FramingConflict;
-        return error.TransferEncodingNotSupported;
+
+        const last = lastListElement(te);
+
+        if (std.mem.indexOfScalar(u8, last, ';') != null) return error.InvalidChunk;
+        if (!std.ascii.eqlIgnoreCase(last, "chunked")) return error.ChunkedNotFinal;
+
+        // chunked is final, but this server understands nothing stacked under
+        // it, so a list of more than one coding is a coding it cannot read.
+        if (std.mem.indexOfScalar(u8, te, ',') != null) {
+            return error.TransferEncodingNotSupported;
+        }
+
+        chunked = true;
+        body_end = try chunkedBodyEnd(buf, body_start);
     }
 
     // A request with neither Content-Length nor Transfer-Encoding has no body
     // (RFC 9112 6.3). Bytes past the header terminator are the next message,
     // so their presence says nothing about this one.
-    const body_len = content_length orelse 0;
-    if (buf.len < body_start + body_len)
+    if (buf.len < body_end)
         return error.Incomplete;
 
-    const body = buf[body_start .. body_start + body_len];
+    // A chunked body is found, not copied: its content is not contiguous in
+    // the buffer, and nothing here consumes one. decodeChunked is where the
+    // decoding lives.
+    const body = if (chunked) "" else buf[body_start..body_end];
 
     return .{
         .method = method,
@@ -153,7 +178,8 @@ pub fn parse(buf: []const u8) Error!Request {
         .content_length = content_length,
         .body = body,
         .headers = headers_buf,
-        .message_len = body_start + body_len,
+        .chunked = chunked,
+        .message_len = body_end,
     };
 }
 
@@ -379,6 +405,123 @@ fn findHeaderEnd(buf: []const u8) Error!usize {
     }
 
     return error.Incomplete;
+}
+
+/// Walk a chunked body and report where it ends.
+///
+/// RFC 9112 7.1:
+///
+///     chunked-body   = *chunk last-chunk trailer-section CRLF
+///     chunk          = chunk-size [ chunk-ext ] CRLF chunk-data CRLF
+///     chunk-size     = 1*HEXDIG
+///     last-chunk     = 1*("0") [ chunk-ext ] CRLF
+///
+/// Returns the index just past the body. Incomplete while the terminating
+/// empty line has not arrived: a chunked message is not over until it says so,
+/// which is the whole reason the coding exists.
+fn chunkedBodyEnd(buf: []const u8, start: usize) Error!usize {
+    var i = start;
+
+    while (true) {
+        const size_end = std.mem.indexOfPos(u8, buf, i, "\r\n") orelse return error.Incomplete;
+
+        const size = try chunkSize(buf[i..size_end]);
+        i = size_end + 2;
+
+        if (size == 0) return trailerEnd(buf, i);
+
+        // chunk-data CRLF
+        if (i + size + 2 > buf.len) return error.Incomplete;
+        if (buf[i + size] != '\r' or buf[i + size + 1] != '\n') return error.InvalidChunk;
+
+        i += size + 2;
+    }
+}
+
+/// chunk-size [ chunk-ext ], as 1*HEXDIG followed by extensions this server
+/// reads past without interpreting.
+///
+/// RFC 9112 7.1 requires a recipient to anticipate large hexadecimal numerals
+/// and prevent overflow, so the accumulation is checked rather than wrapped: a
+/// size that cannot be represented is a rejection, not a smaller number.
+fn chunkSize(line: []const u8) Error!usize {
+    const digits_end = std.mem.indexOfScalar(u8, line, ';') orelse line.len;
+    const digits = trimOws(line[0..digits_end]);
+
+    if (digits.len == 0) return error.InvalidChunk;
+
+    var size: usize = 0;
+    for (digits) |c| {
+        const value: usize = switch (c) {
+            '0'...'9' => c - '0',
+            'a'...'f' => c - 'a' + 10,
+            'A'...'F' => c - 'A' + 10,
+            else => return error.InvalidChunk,
+        };
+
+        size = std.math.mul(usize, size, 16) catch return error.InvalidChunk;
+        size = std.math.add(usize, size, value) catch return error.InvalidChunk;
+    }
+
+    return size;
+}
+
+/// The trailer section and the empty line that ends the body.
+///
+/// Trailer fields are read past and discarded. RFC 9112 7.1.2 forbids merging
+/// them into the header section, and discarding is the one treatment that
+/// cannot accidentally do so.
+fn trailerEnd(buf: []const u8, start: usize) Error!usize {
+    var i = start;
+
+    while (true) {
+        const line_end = std.mem.indexOfPos(u8, buf, i, "\r\n") orelse return error.Incomplete;
+
+        // The empty line ends the body.
+        if (line_end == i) return i + 2;
+
+        _ = try parseHeaderLine(buf[i..line_end]);
+        i = line_end + 2;
+    }
+}
+
+/// Decode a chunked body into `dst`, returning the decoded length.
+///
+/// RFC 9112 7.1 requires a recipient to be able to parse *and decode* the
+/// coding. Nothing in this server consumes a request body yet, so nothing
+/// calls this outside its tests -- the requirement is the tenant, and the
+/// tests are how the capability is shown to exist rather than claimed.
+pub fn decodeChunked(src: []const u8, dst: []u8) Error!usize {
+    var i: usize = 0;
+    var written: usize = 0;
+
+    while (true) {
+        const size_end = std.mem.indexOfPos(u8, src, i, "\r\n") orelse return error.Incomplete;
+
+        const size = try chunkSize(src[i..size_end]);
+        i = size_end + 2;
+
+        if (size == 0) {
+            _ = try trailerEnd(src, i);
+            return written;
+        }
+
+        if (i + size + 2 > src.len) return error.Incomplete;
+        if (written + size > dst.len) return error.InvalidChunk;
+
+        @memcpy(dst[written..][0..size], src[i..][0..size]);
+        written += size;
+        i += size + 2;
+    }
+}
+
+/// The last element of a comma-separated field value, trimmed.
+///
+/// The final transfer coding is the one that decides the framing, so it is the
+/// one that has to be looked at.
+fn lastListElement(value: []const u8) []const u8 {
+    const comma = std.mem.lastIndexOfScalar(u8, value, ',') orelse return trimOws(value);
+    return trimOws(value[comma + 1 ..]);
 }
 
 /// Whether a comma-separated field value contains `token`, case-insensitively.
@@ -681,15 +824,48 @@ test "incomplete: body shorter than content-length" {
 
 // -- Transfer-Encoding --
 
-test "transfer-encoding: reject chunked" {
-    try testing.expectError(error.TransferEncodingNotSupported, parse(
+test "transfer-encoding: chunked is read, not refused" {
+    // RFC 9112 7.1: a recipient MUST be able to parse and decode the chunked
+    // transfer coding. This answered 501 until it could.
+    const req = try parse(
+        "POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n",
+    );
+
+    try testing.expect(req.chunked);
+    try testing.expectEqual(@as(?usize, null), req.content_length);
+}
+
+test "transfer-encoding: a chunked body is not over until it says so" {
+    try testing.expectError(error.Incomplete, parse(
         "POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n",
+    ));
+    try testing.expectError(error.Incomplete, parse(
+        "POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n",
     ));
 }
 
-test "transfer-encoding: reject any value" {
-    try testing.expectError(error.TransferEncodingNotSupported, parse(
+test "transfer-encoding: a coding that is not chunked last cannot be framed" {
+    // RFC 9112 6.3 bullet 4: the length cannot be determined reliably, and the
+    // server MUST respond 400.
+    try testing.expectError(error.ChunkedNotFinal, parse(
         "GET / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: gzip\r\n\r\n",
+    ));
+    try testing.expectError(error.ChunkedNotFinal, parse(
+        "GET / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked, gzip\r\n\r\n",
+    ));
+}
+
+test "transfer-encoding: chunked under another coding is not understood" {
+    // chunked is final, so the framing is readable, but what it wraps is not.
+    try testing.expectError(error.TransferEncodingNotSupported, parse(
+        "POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: gzip, chunked\r\n\r\n0\r\n\r\n",
+    ));
+}
+
+test "transfer-encoding: the chunked coding takes no parameters" {
+    // RFC 9112 7.1: their presence SHOULD be treated as an error.
+    try testing.expectError(error.InvalidChunk, parse(
+        "POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked;q=1\r\n\r\n0\r\n\r\n",
     ));
 }
 
@@ -1175,10 +1351,12 @@ test "framing: Transfer-Encoding beside Content-Length is a conflict" {
     ));
 }
 
-test "framing: Transfer-Encoding alone is still not implemented" {
-    try testing.expectError(error.TransferEncodingNotSupported, parse(
-        "POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n",
-    ));
+test "framing: Transfer-Encoding alone frames the body rather than failing" {
+    const req = try parse(
+        "POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n",
+    );
+
+    try testing.expect(req.chunked);
 }
 
 test "field-value: obs-text is opaque data, not a rejection" {
@@ -1203,4 +1381,107 @@ test "field-value: controls and DEL are still not opaque data" {
 
         try testing.expectError(error.InvalidHeader, parse(msg));
     }
+}
+
+test "chunked: message_len covers the whole body" {
+    const message = "POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n";
+    const req = try parse(message);
+
+    try testing.expectEqual(message.len, req.message_len);
+}
+
+test "chunked: the next message begins where the chunked one ends" {
+    const stream = "POST /a HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nhi\r\n0\r\n\r\n" ++
+        "GET /b HTTP/1.1\r\nHost: x\r\n\r\n";
+
+    const first = try parse(stream);
+    const second = try parse(stream[first.message_len..]);
+
+    try testing.expectEqualStrings("/b", second.path);
+}
+
+test "chunked: a trailer section is read past" {
+    // RFC 9112 7.1.2 forbids merging trailer fields into the header section.
+    // Discarding them is the one treatment that cannot accidentally do so.
+    const req = try parse(
+        "POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n" ++
+            "2\r\nhi\r\n0\r\nX-Trailer: v\r\n\r\n",
+    );
+
+    try testing.expect(req.chunked);
+    try testing.expectEqual(@as(?[]const u8, null), findHeader(req.headers, "X-Trailer"));
+}
+
+test "chunked: a malformed trailer field is still a malformed field" {
+    try testing.expectError(error.InvalidHeader, parse(
+        "POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n0\r\nX Bad: v\r\n\r\n",
+    ));
+}
+
+test "chunked: chunk extensions are read past" {
+    // RFC 9112 7.1.1 allows them on a chunk; this server does not interpret
+    // any, and reading past them is not the same as rejecting them.
+    const req = try parse(
+        "POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n2;name=value\r\nhi\r\n0\r\n\r\n",
+    );
+
+    try testing.expect(req.chunked);
+}
+
+test "chunked: a chunk that does not end in CRLF is malformed" {
+    try testing.expectError(error.InvalidChunk, parse(
+        "POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nhiXX0\r\n\r\n",
+    ));
+}
+
+test "chunked: a size that is not hex is malformed" {
+    try testing.expectError(error.InvalidChunk, parse(
+        "POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\nhi\r\n0\r\n\r\n",
+    ));
+    try testing.expectError(error.InvalidChunk, parse(
+        "POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n\r\nhi\r\n0\r\n\r\n",
+    ));
+}
+
+test "chunkSize: large hexadecimal numerals do not wrap" {
+    // RFC 9112 7.1: recipients MUST anticipate potentially large hexadecimal
+    // numerals and prevent parsing errors from overflow or precision loss. A
+    // size that cannot be represented is a rejection, not a smaller number.
+    try testing.expectEqual(@as(usize, 0xFFFF), try chunkSize("ffff"));
+    try testing.expectEqual(@as(usize, 0xABC), try chunkSize("AbC"));
+
+    try testing.expectError(error.InvalidChunk, chunkSize("FFFFFFFFFFFFFFFFF"));
+    try testing.expectError(error.InvalidChunk, chunkSize("10000000000000000"));
+}
+
+test "decodeChunked: chunks are joined, framing is dropped" {
+    var out: [64]u8 = undefined;
+    const n = try decodeChunked("5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n", &out);
+
+    try testing.expectEqualStrings("hello world", out[0..n]);
+}
+
+test "decodeChunked: an empty body decodes to nothing" {
+    var out: [8]u8 = undefined;
+
+    try testing.expectEqual(@as(usize, 0), try decodeChunked("0\r\n\r\n", &out));
+}
+
+test "decodeChunked: extensions and trailers do not reach the content" {
+    var out: [64]u8 = undefined;
+    const n = try decodeChunked("2;a=b\r\nhi\r\n0\r\nX-T: v\r\n\r\n", &out);
+
+    try testing.expectEqualStrings("hi", out[0..n]);
+}
+
+test "decodeChunked: a body larger than the destination is refused" {
+    var out: [2]u8 = undefined;
+
+    try testing.expectError(error.InvalidChunk, decodeChunked("5\r\nhello\r\n0\r\n\r\n", &out));
+}
+
+test "decodeChunked: an unfinished body is incomplete, not invalid" {
+    var out: [64]u8 = undefined;
+
+    try testing.expectError(error.Incomplete, decodeChunked("5\r\nhello\r\n", &out));
 }

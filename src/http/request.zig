@@ -42,6 +42,11 @@ pub const Request = struct {
     body: []const u8,
     headers: []const u8,
 
+    /// The body arrived chunked (RFC 9112 7.1) rather than with a declared
+    /// length. `body` is empty: parsing found where the content is, and
+    /// nothing in this server consumes one, so it is not copied out.
+    chunked: bool,
+
     /// Bytes this message occupied. The next message begins where it ends.
     ///
     /// Framing, not content: without it a caller cannot tell a body from the
