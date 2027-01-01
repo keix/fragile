@@ -31,12 +31,13 @@ pub const Error = error{
     FramingConflict,
     InvalidMethod,
     InvalidPath,
-    InvalidProtocol,
+    UnsupportedVersion,
     InvalidHeader,
     InvalidContentLength,
     MissingHost,
     DuplicateHost,
     DuplicateContentLength,
+    MalformedVersion,
     TransferEncodingNotSupported,
     ObsoleteLineFolding,
 };
@@ -92,8 +93,7 @@ pub fn parse(buf: []const u8) Error!Request {
     const target = parseTarget(raw_target, method) orelse
         return error.InvalidPath;
 
-    const protocol = parseProtocol(buf[0..line_end]) orelse
-        return error.InvalidProtocol;
+    const protocol = try parseProtocol(buf[0..line_end]);
 
     // Parse headers (may be empty if line_end + 2 >= header_end)
     const headers_buf = if (line_end + 2 < header_end)
@@ -269,13 +269,26 @@ fn parseTarget(target: []const u8, method: Method) ?Target {
     return null;
 }
 
-fn parseProtocol(line: []const u8) ?Protocol {
-    const last_space = std.mem.lastIndexOf(u8, line, " ") orelse return null;
+/// The HTTP-version, RFC 9112 2.3: "HTTP/" DIGIT "." DIGIT.
+///
+/// Exactly one digit on each side. HTTP/1.11 is not a version this server
+/// declines -- it is not a version, and the two answers differ: malformed
+/// syntax is 400, a version nobody here speaks is 505.
+fn parseProtocol(line: []const u8) Error!Protocol {
+    const last_space = std.mem.lastIndexOf(u8, line, " ") orelse
+        return error.InvalidRequestLine;
+
     const proto = line[last_space + 1 ..];
+
+    if (proto.len != "HTTP/0.0".len) return error.MalformedVersion;
+    if (!std.mem.startsWith(u8, proto, "HTTP/")) return error.MalformedVersion;
+    if (proto[6] != '.') return error.MalformedVersion;
+    if (proto[5] < '0' or proto[5] > '9') return error.MalformedVersion;
+    if (proto[7] < '0' or proto[7] > '9') return error.MalformedVersion;
 
     if (std.mem.eql(u8, proto, "HTTP/1.1")) return .http11;
 
-    return null;
+    return error.UnsupportedVersion;
 }
 
 pub fn findHeader(headers: []const u8, name: []const u8) ?[]const u8 {
@@ -295,8 +308,7 @@ pub fn findHeader(headers: []const u8, name: []const u8) ?[]const u8 {
 
         const value = trimOws(line[colon + 1 ..]);
 
-        // field-value must be printable ASCII (%x20-7E)
-        if (!isPrintableAscii(value)) continue;
+        if (!isFieldValue(value)) continue;
 
         return value;
     }
@@ -418,10 +430,21 @@ fn isVisibleAscii(s: []const u8) bool {
     return true;
 }
 
-/// Printable ASCII: %x20-7E (space to ~)
-fn isPrintableAscii(s: []const u8) bool {
+/// field-value = *field-content, with field-vchar = VCHAR / obs-text
+/// (RFC 9110 5.5). obs-text is %x80-FF, and a recipient should treat it as
+/// opaque data rather than reject it -- rejecting a value the grammar admits
+/// is the same mistake as requiring a space after the colon was.
+///
+/// SP and HTAB may appear between field-vchars. Other controls and DEL may
+/// not.
+fn isFieldValue(s: []const u8) bool {
     for (s) |c| {
-        if (c < 0x20 or c > 0x7E) return false;
+        switch (c) {
+            ' ', '\t' => {},
+            0x21...0x7E => {},
+            0x80...0xFF => {},
+            else => return false,
+        }
     }
     return true;
 }
@@ -460,8 +483,7 @@ fn parseHeaderLine(line: []const u8) Error!Header {
     // exactly one space rejected `Host:x`, which is well formed.
     const value = trimOws(line[colon + 1 ..]);
 
-    // field-value must be printable ASCII (%x20-7E)
-    if (!isPrintableAscii(value))
+    if (!isFieldValue(value))
         return error.InvalidHeader;
 
     return .{
@@ -565,11 +587,27 @@ test "protocol: HTTP/1.1" {
 }
 
 test "protocol: reject HTTP/1.0" {
-    try testing.expectError(error.InvalidProtocol, parse("GET / HTTP/1.0\r\nHost: x\r\n\r\n"));
+    try testing.expectError(error.UnsupportedVersion, parse("GET / HTTP/1.0\r\nHost: x\r\n\r\n"));
 }
 
-test "protocol: reject HTTP/2" {
-    try testing.expectError(error.InvalidProtocol, parse("GET / HTTP/2\r\nHost: x\r\n\r\n"));
+test "protocol: HTTP/2 has no minor digit, so it is malformed" {
+    // RFC 9112 2.3: HTTP-version = "HTTP/" DIGIT "." DIGIT. Not a version this
+    // server declines -- not a version.
+    try testing.expectError(error.MalformedVersion, parse("GET / HTTP/2\r\nHost: x\r\n\r\n"));
+}
+
+test "protocol: a well formed version nobody speaks here is unsupported" {
+    try testing.expectError(error.UnsupportedVersion, parse("GET / HTTP/2.0\r\nHost: x\r\n\r\n"));
+    try testing.expectError(error.UnsupportedVersion, parse("GET / HTTP/9.9\r\nHost: x\r\n\r\n"));
+}
+
+test "protocol: malformed versions are not declined, they are rejected" {
+    for ([_][]const u8{ "HTTP/1.11", "HTTP/01.1", "HTTP/1.", "HTTP/11", "http/1.1", "HTTP/1,1" }) |v| {
+        var buf: [64]u8 = undefined;
+        const msg = try std.fmt.bufPrint(&buf, "GET / {s}\r\nHost: x\r\n\r\n", .{v});
+
+        try testing.expectError(error.MalformedVersion, parse(msg));
+    }
 }
 
 // -- Host Header --
@@ -1141,4 +1179,28 @@ test "framing: Transfer-Encoding alone is still not implemented" {
     try testing.expectError(error.TransferEncodingNotSupported, parse(
         "POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n",
     ));
+}
+
+test "field-value: obs-text is opaque data, not a rejection" {
+    // RFC 9110 5.5: field-vchar = VCHAR / obs-text, and a recipient should
+    // treat obs-text (%x80-FF) as opaque. Rejecting it was the same mistake as
+    // requiring a space after the colon.
+    const req = try parse("GET / HTTP/1.1\r\nHost: x\r\nX-Note: caf\xc3\xa9\r\n\r\n");
+
+    try testing.expectEqualStrings("caf\xc3\xa9", findHeader(req.headers, "X-Note").?);
+}
+
+test "field-value: SP and HTAB may appear inside a value" {
+    const req = try parse("GET / HTTP/1.1\r\nHost: x\r\nX-Note: a b\tc\r\n\r\n");
+
+    try testing.expectEqualStrings("a b\tc", findHeader(req.headers, "X-Note").?);
+}
+
+test "field-value: controls and DEL are still not opaque data" {
+    for ([_][]const u8{ "a\x01b", "a\x00b", "a\x1fb", "a\x7fb" }) |value| {
+        var buf: [96]u8 = undefined;
+        const msg = try std.fmt.bufPrint(&buf, "GET / HTTP/1.1\r\nHost: x\r\nX-Note: {s}\r\n\r\n", .{value});
+
+        try testing.expectError(error.InvalidHeader, parse(msg));
+    }
 }

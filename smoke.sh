@@ -25,7 +25,8 @@
 #   ObsoleteLineFolding           400 Bad Request
 #   InvalidMethod                 501 Not Implemented
 #   TransferEncodingNotSupported  501 Not Implemented
-#   InvalidProtocol               505 HTTP Version Not Supported
+#   MalformedVersion              400 Bad Request
+#   UnsupportedVersion            505 HTTP Version Not Supported
 #   RequestLineTooLong            414 URI Too Long
 #   HeaderFieldsTooLarge          431 Request Header Fields Too Large
 #   BodyTooLarge                  413 Content Too Large
@@ -187,6 +188,12 @@ check "OPTIONS" "405" "$(curl -s -o /dev/null -w '%{http_code}' -X OPTIONS http:
 check "CONNECT" "405" "$(status 'CONNECT / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n')"
 check "TRACE" "405" "$(status 'TRACE / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n')"
 
+# RFC 9110 15.5.6: an origin server MUST send Allow on a 405. The list is
+# derived from the dispatch table, so it cannot disagree with it.
+check "405 carries Allow"      "1" "$(headers 'POST / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n' | grep -c '^Allow: GET, HEAD$')"
+check "200 carries no Allow"   "0" "$(headers 'GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n' | grep -c '^Allow:')"
+check "obs-text is opaque"   "200" "$(status 'GET / HTTP/1.1\r\nHost: x\r\nX-Note: caf\xc3\xa9\r\nConnection: close\r\n\r\n')"
+
 echo ""
 echo "=== Invalid Methods (501) ==="
 
@@ -194,10 +201,15 @@ check "lowercase method" "501" "$(status 'get / HTTP/1.1\r\nHost: x\r\nConnectio
 check "unknown method" "501" "$(status 'INVALID / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n')"
 
 echo ""
-echo "=== Protocol (505) ==="
+echo "=== Protocol ==="
 
 check "HTTP/1.0 rejected" "505" "$(status 'GET / HTTP/1.0\r\nHost: x\r\nConnection: close\r\n\r\n')"
-check "HTTP/2 rejected" "505" "$(status 'GET / HTTP/2\r\nHost: x\r\nConnection: close\r\n\r\n')"
+# RFC 9112 2.3: HTTP-version = "HTTP/" DIGIT "." DIGIT. A malformed version is
+# not a version this server declines, so it answers 400 rather than 505.
+check "HTTP/2.0 unsupported"    "505" "$(status 'GET / HTTP/2.0\r\nHost: x\r\nConnection: close\r\n\r\n')"
+check "HTTP/2 is malformed"     "400" "$(status 'GET / HTTP/2\r\nHost: x\r\nConnection: close\r\n\r\n')"
+check "HTTP/1.11 is malformed"  "400" "$(status 'GET / HTTP/1.11\r\nHost: x\r\nConnection: close\r\n\r\n')"
+check "lowercase scheme name"   "400" "$(status 'GET / http/1.1\r\nHost: x\r\nConnection: close\r\n\r\n')"
 
 echo ""
 echo "=== Host Header (400) ==="
