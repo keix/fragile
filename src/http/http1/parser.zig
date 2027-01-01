@@ -27,6 +27,8 @@ pub const Header = request.Header;
 pub const Error = error{
     Incomplete,
     InvalidLineEnding,
+    InvalidRequestLine,
+    FramingConflict,
     InvalidMethod,
     InvalidPath,
     InvalidProtocol,
@@ -77,11 +79,15 @@ pub fn parse(buf: []const u8) Error!Request {
     // was already found, so there is nothing to reject here.
     const line_end = std.mem.indexOf(u8, buf[0..header_end], "\r\n") orelse header_end;
 
+    // The shape of the line comes before what is in it. A line that is not
+    // three space-separated words is malformed, which is not the same as a
+    // method nobody implements: one answers 400 and the other 501, and they
+    // were being conflated in whichever direction the line happened to break.
+    const raw_target = rawTarget(buf[0..line_end]) orelse
+        return error.InvalidRequestLine;
+
     const method = parseMethod(buf[0..line_end]) orelse
         return error.InvalidMethod;
-
-    const raw_target = rawTarget(buf[0..line_end]) orelse
-        return error.InvalidPath;
 
     const target = parseTarget(raw_target, method) orelse
         return error.InvalidPath;
@@ -121,9 +127,14 @@ pub fn parse(buf: []const u8) Error!Request {
     const content_length = parseContentLength(headers_buf) catch
         return error.InvalidContentLength;
 
-    // Transfer-Encoding: not supported
-    if (findHeader(headers_buf, "Transfer-Encoding") != null)
+    // Transfer-Encoding: not supported, and not permitted beside a
+    // Content-Length. RFC 9112 6.1 makes the pair a MUST-400 and names it as a
+    // request smuggling signal, which outranks the 501 an unsupported coding
+    // would otherwise be answered with.
+    if (findHeader(headers_buf, "Transfer-Encoding") != null) {
+        if (content_length != null) return error.FramingConflict;
         return error.TransferEncodingNotSupported;
+    }
 
     // A request with neither Content-Length nor Transfer-Encoding has no body
     // (RFC 9112 6.3). Bytes past the header terminator are the next message,
@@ -475,11 +486,13 @@ test "request line: valid minimal" {
 }
 
 test "request line: reject consecutive SP after method" {
-    try testing.expectError(error.InvalidPath, parse("GET  / HTTP/1.1\r\nHost: x\r\n\r\n"));
+    // InvalidRequestLine, not InvalidPath: nothing is wrong with the path, the
+    // line does not divide into three words.
+    try testing.expectError(error.InvalidRequestLine, parse("GET  / HTTP/1.1\r\nHost: x\r\n\r\n"));
 }
 
 test "request line: reject consecutive SP before protocol" {
-    try testing.expectError(error.InvalidPath, parse("GET /  HTTP/1.1\r\nHost: x\r\n\r\n"));
+    try testing.expectError(error.InvalidRequestLine, parse("GET /  HTTP/1.1\r\nHost: x\r\n\r\n"));
 }
 
 // -- Method --
@@ -1089,4 +1102,43 @@ test "target: a deeper path survives the authority split" {
 
     try testing.expectEqualStrings("h", req.host);
     try testing.expectEqualStrings("/a/b/c.css", req.path);
+}
+
+test "request line: a line that is not three words is malformed" {
+    // All of these answered 501 or 400 depending on where the line happened to
+    // break. They are the same defect: the line does not divide into three.
+    try testing.expectError(error.InvalidRequestLine, parse("GET\r\nHost: x\r\n\r\n"));
+    try testing.expectError(error.InvalidRequestLine, parse("GET /\r\nHost: x\r\n\r\n"));
+    try testing.expectError(error.InvalidRequestLine, parse("\r\nHost: x\r\n\r\n"));
+}
+
+test "request line: an empty line before the request line is not ignored" {
+    // RFC 9112 2.2 says a server SHOULD ignore one. Fragile rejects it, which
+    // the SHOULD permits -- but it answered 501, as though the empty method
+    // were a method nobody implements.
+    try testing.expectError(
+        error.InvalidRequestLine,
+        parse("\r\nGET / HTTP/1.1\r\nHost: x\r\n\r\n"),
+    );
+}
+
+test "request line: an unknown method is still not implemented" {
+    // The distinction this ordering exists to keep: a well formed line whose
+    // method nobody implements answers 501, not 400.
+    try testing.expectError(error.InvalidMethod, parse("FOO / HTTP/1.1\r\nHost: x\r\n\r\n"));
+    try testing.expectError(error.InvalidMethod, parse("get / HTTP/1.1\r\nHost: x\r\n\r\n"));
+}
+
+test "framing: Transfer-Encoding beside Content-Length is a conflict" {
+    // RFC 9112 6.1 makes this a MUST-400 and names it as a request smuggling
+    // signal. It answered 501, the code for a coding nobody implements.
+    try testing.expectError(error.FramingConflict, parse(
+        "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 5\r\nTransfer-Encoding: chunked\r\n\r\nhello",
+    ));
+}
+
+test "framing: Transfer-Encoding alone is still not implemented" {
+    try testing.expectError(error.TransferEncodingNotSupported, parse(
+        "POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n",
+    ));
 }

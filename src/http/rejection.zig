@@ -33,6 +33,8 @@ pub fn statusOf(err: Error) ?Status {
 
         // Malformed message syntax.
         error.InvalidLineEnding,
+        error.InvalidRequestLine,
+        error.FramingConflict,
         error.InvalidPath,
         error.InvalidHeader,
         error.InvalidContentLength,

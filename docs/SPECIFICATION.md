@@ -147,6 +147,8 @@ without appearing here.
 | --- | --- |
 | `Incomplete` | nothing -- not a rejection |
 | `InvalidLineEnding` | `bad_request` |
+| `InvalidRequestLine` | `bad_request` |
+| `FramingConflict` | `bad_request` |
 | `InvalidPath` | `bad_request` |
 | `InvalidHeader` | `bad_request` |
 | `InvalidContentLength` | `bad_request` |
