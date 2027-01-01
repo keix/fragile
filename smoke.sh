@@ -40,8 +40,9 @@ PORT=8080
 PASS=0
 FAIL=0
 
-# Build
-zig build -Doptimize=ReleaseFast
+# Build. `zig build smoke` has already built it and sets FRAGILE_NO_BUILD: a
+# zig build nested inside one blocks forever on the cache lock.
+[ -n "$FRAGILE_NO_BUILD" ] || zig build -Doptimize=ReleaseFast
 
 # Start server
 ./zig-out/bin/fragile & PID=$!

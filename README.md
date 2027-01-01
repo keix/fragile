@@ -43,10 +43,12 @@ curl http://localhost:8080
 Run a quick end-to-end test:
 
 ```
-sh smoke.sh
+zig build smoke
 ```
 
 This verifies that the server accepts valid requests and rejects invalid ones.
+`sh smoke.sh` runs the same suite; the build step differs only in building the
+binary itself before handing over.
 
 ### Unit Tests
 Run the parser test suite:
