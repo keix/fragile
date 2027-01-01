@@ -453,6 +453,18 @@ for name in $(grep -oE '`[a-zA-Z][^`]*`' docs/CONFORMANCE.md | tr -d '`' |
 done
 check "every cited proof exists" "" "$missing"
 
+# The sample site states the vocabulary back to the reader. A page that lists a
+# stale table is a small lie told by the server it describes.
+missing=""
+for code in $(grep -oE '= [0-9]{3},' src/http/status.zig | grep -oE '[0-9]{3}'); do
+    grep -qE "^    $code,?$" public/spec.json || missing="$missing $code"
+done
+for name in $(sed -n '/pub fn name(self: MediaType)/,/^    }/p' src/http/media.zig |
+              grep -oE '"[^"]+"' | tr -d '"' | tr ' ' '\036'); do
+    grep -qF "$(echo "$name" | tr '\036' ' ')" public/spec.json || missing="$missing $name"
+done
+check "the sample site states the current vocabulary" "" "$missing"
+
 echo ""
 echo "=== Summary ==="
 echo "  Passed: $PASS"

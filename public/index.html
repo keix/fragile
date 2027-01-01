@@ -1,11 +1,125 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
-  <title>Fragile</title>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FRAGILE</title>
+<link rel="icon" href="/fragile.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/style.css">
 </head>
 <body>
-  <h1>Fragile</h1>
-  <p>Fragile is not fragile. It defines HTTP at the kernel boundary.</p>
+
+<header>
+  <div class="lockup">
+    <h1>Fragile</h1>
+    <p class="tagline">It defines HTTP<br>at the kernel boundary.</p>
+  </div>
+  <p class="brag">
+    You are reading this from a server that has not allocated memory since it
+    started, does not link libc, and has no heap to leak. The bytes reached you
+    through <code>writev</code>. Nothing in between was guessed.
+  </p>
+</header>
+
+<main>
+
+<section class="numbers">
+  <dl>
+    <div><dt>0</dt><dd>allocations per request</dd></div>
+    <div><dt>0</dt><dd>lines of libc</dd></div>
+    <div><dt>3,081</dt><dd>lines of Zig</dd></div>
+    <div><dt>226</dt><dd>unit tests</dd></div>
+    <div><dt>136</dt><dd>checks on a socket</dd></div>
+    <div><dt>15</dt><dd>RFC deviations found and closed</dd></div>
+  </dl>
+</section>
+
+<section>
+  <h2>Go on. Make it guess.</h2>
+  <p>
+    Every other server on your machine will try to help you. This one will tell
+    you exactly what you did and then hang up. The requests below were sent from
+    your browser to this server a moment ago. These are its real answers.
+  </p>
+
+  <div id="probes" class="probes">
+    <p class="dim">asking…</p>
+  </div>
+
+  <p class="note">
+    None of that is a fixture. Reload and it happens again.
+  </p>
+</section>
+
+<section>
+  <h2>Eighteen ways to be wrong</h2>
+  <p>
+    Most servers have one. <code>400 Bad Request</code>, for everything from a
+    missing host to a header that folded onto the next line. Fragile names the
+    reason, and the name is checked at compile time against every status it can
+    serialize — a reason with no status will not build.
+  </p>
+
+  <pre><code>printf 'GET / HTTP/1.0\r\nHost: x\r\n\r\n'                 | nc 127.0.0.1 8080   <span class="c">505, the version is refused</span>
+printf 'GET / HTTP/1.11\r\nHost: x\r\n\r\n'                | nc 127.0.0.1 8080   <span class="c">400, that is not a version</span>
+printf 'get / HTTP/1.1\r\nHost: x\r\n\r\n'                 | nc 127.0.0.1 8080   <span class="c">501, methods are case-sensitive</span>
+printf 'GET / HTTP/1.1\r\nHost: a b\r\n\r\n'               | nc 127.0.0.1 8080   <span class="c">400, that is not a host</span>
+printf 'GET / HTTP/1.1\r\n\r\n'                            | nc 127.0.0.1 8080   <span class="c">400, a 1.1 request carries a Host</span>
+printf 'GET / HTTP/1.1\r\nHost: x\r\nX-A: a\r\n b\r\n\r\n' | nc 127.0.0.1 8080   <span class="c">400, obsolete line folding</span>
+printf 'GET / HTTP/1.1\r\n'                                | nc 127.0.0.1 8080   <span class="c">408, five seconds later</span></code></pre>
+
+  <p class="note">
+    That last one is the interesting one. It waits, then answers. It does not
+    hang up on you in silence — there is no such thing here as a request that
+    got no reply.
+  </p>
+</section>
+
+<section>
+  <h2>It told you what this is</h2>
+  <p>
+    Your browser did not sniff a single byte of this page. It was told. Here are
+    the headers this server just sent for the document you are looking at:
+  </p>
+  <pre id="headers"><code class="dim">asking…</code></pre>
+  <p class="note">
+    A file whose type it cannot name is not served at all. Not
+    <code>application/octet-stream</code>, not a guess —
+    <a href="/notes.md">404</a>, while sitting on disk. The set it will name is
+    <a href="/spec.json">/spec.json</a>, which it serves as
+    <code>application/json</code> because that is what it is.
+  </p>
+</section>
+
+<section>
+  <h2>The part nobody writes down</h2>
+  <p>
+    The bound was decided before the first connection arrived and has not moved
+    since. Nothing here truncates to fit: a request past the buffer is answered
+    <code>414</code>, <code>431</code> or <code>413</code>, and a body past the
+    scratch leaves by <code>sendfile</code> without entering the process at all.
+  </p>
+  <dl class="bounds">
+    <div><dt>4 KiB</dt><dd>request buffer</dd></div>
+    <div><dt>8 KiB</dt><dd>response scratch</dd></div>
+    <div><dt>2,048</dt><dd>connections per worker, mapped once</dd></div>
+    <div><dt>4</dt><dd>workers, sharing nothing</dd></div>
+    <div><dt>5 s</dt><dd>of silence before release</dd></div>
+  </dl>
+</section>
+
+</main>
+
+<footer>
+  <p>
+    <a href="https://github.com/keix/fragile">github.com/keix/fragile</a>
+  </p>
+  <p class="dim">
+    What appears fragile is precision. At the lowest layer, everything looks
+    fragile. That is why nothing breaks.
+  </p>
+</footer>
+
+<script src="/demo.js"></script>
 </body>
 </html>
