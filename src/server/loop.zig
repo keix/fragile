@@ -57,6 +57,34 @@ const SWEEP_INTERVAL_MS = 1000;
 /// stop it from holding a slot.
 const MAX_DRAIN_BYTES = 64 * 1024;
 
+/// What a connection past its deadline is owed.
+const Expiry = enum {
+    /// A request was begun and never finished. Incomplete input is rejected,
+    /// so the wait ends with an answer.
+    answer,
+    /// Nothing was asked, or the answer is already written and the peer has
+    /// stopped responding. There is nothing left to say.
+    release,
+};
+
+/// Whether an expired connection is owed an answer.
+///
+/// A decision over connection state and nothing else, so it is a function
+/// rather than a branch inside the sweep: this is the line between a reaper
+/// and a server that rejects incomplete input.
+fn expiryOf(conn: *const Connection) Expiry {
+    if (conn.state == .reading and conn.received()) return .answer;
+    return .release;
+}
+
+/// Whether a connection may carry another request.
+///
+/// The limit is folded into keep_alive once, where the response is prepared,
+/// so that everything downstream consults a single flag.
+fn mayReuse(conn: *const Connection) bool {
+    return conn.requests_served < MAX_REQUESTS_PER_CONN;
+}
+
 pub const Loop = struct {
     epoll: Epoll,
     listener: *Listener,
@@ -165,16 +193,10 @@ pub const Loop = struct {
             const conn = if (slot.*) |*c| c else continue;
             if (conn.idleFor(now) < IDLE_TIMEOUT_MS) continue;
 
-            // A request was begun and never finished. Incomplete input is
-            // rejected, so the wait ends with an answer.
-            if (conn.state == .reading and conn.received()) {
-                self.reject(conn, .request_timeout);
-                continue;
+            switch (expiryOf(conn)) {
+                .answer => self.reject(conn, .request_timeout),
+                .release => self.closeConnection(conn),
             }
-
-            // Nothing was asked, or the answer is already written and the peer
-            // has stopped responding. There is nothing left to say.
-            self.closeConnection(conn);
         }
     }
 
@@ -289,9 +311,7 @@ pub const Loop = struct {
     }
 
     fn sendResponse(self: *Loop, conn: *Connection, res: Response) void {
-        if (conn.requests_served >= MAX_REQUESTS_PER_CONN) {
-            conn.keep_alive = false;
-        }
+        if (!mayReuse(conn)) conn.keep_alive = false;
         response_writer.prepare(conn, res, self.wall_seconds, !conn.keep_alive);
         conn.state = .writing;
         self.handleWritable(conn);
@@ -361,6 +381,7 @@ pub const Loop = struct {
 // =============================================================================
 
 const testing = std.testing;
+const State = @import("connection.zig").State;
 
 test "connection table: fresh mapping reads as empty slots" {
     // Loop.init relies on this: it maps the table and never initializes it,
@@ -373,4 +394,61 @@ test "connection table: fresh mapping reads as empty slots" {
 
 test "connection table: does not live on the stack" {
     try testing.expect(@sizeOf(Loop) < 1024);
+}
+
+test "expiryOf: an unfinished request is owed an answer" {
+    var conn = Connection.init(0, 0);
+    conn.state = .reading;
+    conn.read_pos = 1;
+
+    try testing.expectEqual(Expiry.answer, expiryOf(&conn));
+}
+
+test "expiryOf: a connection that asked nothing is owed nothing" {
+    // No received byte, so the invariant that every received byte is answered
+    // is not at stake. This is the distinction that keeps the sweep from being
+    // a reaper.
+    var conn = Connection.init(0, 0);
+    conn.state = .reading;
+    conn.read_pos = 0;
+
+    try testing.expectEqual(Expiry.release, expiryOf(&conn));
+}
+
+test "expiryOf: a stalled write is released, not answered" {
+    // The answer is already written. There is nothing left to say, and a
+    // second response would be a protocol error.
+    var conn = Connection.init(0, 0);
+    conn.read_pos = 1;
+
+    for ([_]State{ .writing, .sending_file, .draining }) |state| {
+        conn.state = state;
+        try testing.expectEqual(Expiry.release, expiryOf(&conn));
+    }
+}
+
+test "mayReuse: the limit is a boundary, not a range" {
+    var conn = Connection.init(0, 0);
+
+    conn.requests_served = 0;
+    try testing.expect(mayReuse(&conn));
+
+    conn.requests_served = MAX_REQUESTS_PER_CONN - 1;
+    try testing.expect(mayReuse(&conn));
+
+    conn.requests_served = MAX_REQUESTS_PER_CONN;
+    try testing.expect(!mayReuse(&conn));
+
+    conn.requests_served = MAX_REQUESTS_PER_CONN + 1;
+    try testing.expect(!mayReuse(&conn));
+}
+
+test "mayReuse: counts requests, not keep-alive" {
+    // The two are separate dimensions. sendResponse folds the limit into
+    // keep_alive; mayReuse must not consult the flag it feeds.
+    var conn = Connection.init(0, 0);
+    conn.keep_alive = false;
+    conn.requests_served = 0;
+
+    try testing.expect(mayReuse(&conn));
 }
