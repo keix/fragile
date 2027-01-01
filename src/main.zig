@@ -9,11 +9,11 @@
 
 const std = @import("std");
 
-const Listener = @import("net/listener.zig").Listener;
 const Worker = @import("server/worker.zig").Worker;
 const handler = @import("http/handler.zig");
 
 const NUM_WORKERS = 4;
+const PORT = 8080;
 const DEFAULT_ROOT = "./public";
 
 /// The environment arrives as a parameter. It is read once, here, and handed
@@ -23,10 +23,9 @@ pub fn main(init: std.process.Init.Minimal) !void {
         .root = std.process.Environ.getPosix(init.environ, "FRAGILE_ROOT") orelse DEFAULT_ROOT,
     };
 
-    var listener = try Listener.init(8080);
-    defer listener.deinit();
-
-    var worker = Worker.init(&listener, handler.dispatch, ctx, NUM_WORKERS);
+    // The parent binds no socket: each worker binds its own after forking,
+    // so the kernel has N listeners to hash connections across.
+    var worker = Worker.init(PORT, handler.dispatch, ctx, NUM_WORKERS);
     try worker.run();
 }
 
