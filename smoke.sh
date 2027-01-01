@@ -274,6 +274,11 @@ for name in $(sed -n '/pub fn name(self: MediaType)/,/^    }/p' src/http/media.z
 done
 check "every media type is proven on the wire" "" "$missing"
 
+# The vocabulary in docs/SPECIFICATION.md is read out of the source. If the
+# source moved and the document did not, the document is wrong.
+if sh spec.sh --check > /dev/null 2>&1; then drift=""; else drift="docs/SPECIFICATION.md"; fi
+check "the specification document is current" "" "$drift"
+
 echo ""
 echo "=== Summary ==="
 echo "  Passed: $PASS"
