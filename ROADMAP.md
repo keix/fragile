@@ -70,13 +70,22 @@ as its claims being true.
 
 ### Where `master` begins
 
-The first release is where the mainline takes its name. `master` is cut at the
-release commit and becomes the default branch; `main` stops being the mainline
-at that point.
+This section said the mainline takes its name at the first release, and that
+`master` is cut at the release commit. That is not what happened, and the
+reasoning is worth keeping rather than quietly rewriting.
 
-One line, renamed at a point that means something, rather than at an arbitrary
-one. There is no second long-lived branch: the release is the tag, and `master`
-is where work continues from it.
+`master` was cut at the commit where the last known deviation from RFC 9112
+closed, with no tag. The question the branch answers turned out not to be "what
+was released" but "what satisfies the specification", and those came apart: four
+readings of the RFC found fifteen deviations, and the fifteenth closed long after
+v0.3's property held. Cutting at a release would have named a point where the
+property was true and the conformance was not.
+
+One line, renamed at a point that means something. `main` stopped being the
+mainline there and was deleted: there is no second long-lived branch.
+
+A release is still a tag, and the gate above is still what one is cut against.
+Nothing has been tagged yet.
 
 ## v0.1 — The rejection is total — landed
 

@@ -118,8 +118,10 @@ Fragile does not implement HTTP. It defines it.
 Versions are properties, not feature counts. A release is a property that has
 been demonstrated, named as a tag so it can be pointed at.
 
-v0.1 — the rejection is total — has landed. So has v0.2 — the answer is defined.  
-The next landing point is v0.3 — the message ends where it ends.  
+v0.1 — the rejection is total — has landed. So has v0.2 — the answer is defined,
+and v0.3 — the message ends where it ends.  
+The mainline is `master`, cut where the last known deviation from RFC 9112
+closed.  
 See [ROADMAP.md](ROADMAP.md).
 
 ## License
