@@ -66,68 +66,16 @@ asserting it.
 HTTP is a contract over bytes.  
 It defines how text is structured, not how it is interpreted.
 
-Fragile - HTTP/1.1 Strict (draft specification)  
-https://fragile-v1.notion.site/
-
-Fragile defines a strict subset of this specification.  
+Fragile defines a strict subset of HTTP/1.1.  
 Ambiguity is not tolerated.
 
-### Reference
-RFC 9112 — HTTP/1.1  
-https://www.rfc-editor.org/rfc/rfc9112
+The specification is this repository. There is no copy of it elsewhere that
+could disagree with the code.
 
-RFC 9110 - HTTP Semantics  
-https://www.rfc-editor.org/rfc/rfc9110
-
-RFC 9111 - HTTP Caching  
-https://www.rfc-editor.org/rfc/rfc9111
-
-This implementation defines message syntax (RFC 9112).  
-Caching (RFC 9111) is intentionally out of scope.
-
-So is semantics (RFC 9110), except where the wire requires it of an origin
-server: `Date` (§6.6.1) and `Content-Type` (§8.3). Nothing else.
-
-The exception is a closed list, not a direction of travel.
-
-## Scope
-Fragile defines a strict HTTP/1.1 (RFC 9112) message layer.
-
-It accepts well-formed and unambiguous input.  
-Invalid or incomplete input is rejected.
-
-The implementation operates at the syntax level only.  
-It does not interpret message semantics.
-
-It declares the type of what it serves. It does not inspect it.
-
-The document root is not a filesystem. It is a set of declared representations:
-a file whose type Fragile cannot name is not among them, and answers `404`.
-
-A representation is the file itself, not a link to it. The final path component
-is opened with `O_NOFOLLOW`, so a symlink in the document root is not served. An
-intermediate symlinked directory is still resolved; containing that needs
-`openat2` with `RESOLVE_BENEATH`, which this kernel layer does not expose yet.
-
-The following are in scope:
-
-- Request line parsing (method, path, protocol)
-- Header parsing (strict format)
-- Content-Length handling
-- Message completeness validation
-- Message framing within a stream (pipelined requests)
-- Response serialization
-- Representation metadata (`Content-Type`, `Date`)
-- Connection lifecycle management (keep-alive)
-
-The following are out of scope:
-
-- HTTP semantics (RFC 9110), beyond the two clauses named above
-- Caching (RFC 9111)
-- Content interpretation (e.g. JSON, form, multipart)
-- Transfer encodings (e.g. chunked)
-
-Scope defines the protocol boundary, not the architecture.
+See [docs/SPECIFICATION.md](docs/SPECIFICATION.md) for the scope, the RFC
+references, and the vocabulary: every status, every rejection reason and every
+media type the server can put on the wire. Those tables are generated from the
+source, so they cannot drift from it.
 
 ## Architecture
 Architecture defines how bytes flow, how state evolves, and how the system executes.
