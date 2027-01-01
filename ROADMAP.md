@@ -451,7 +451,7 @@ expansion.
 
 Each step is independently landable, in order.
 
-#### 0. Say where a message ends
+#### 0. Say where a message ends — landed
 
 `parse` reports the length of the message it parsed, alongside the request.
 

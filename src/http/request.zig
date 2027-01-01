@@ -39,4 +39,10 @@ pub const Request = struct {
     content_length: ?usize,
     body: []const u8,
     headers: []const u8,
+
+    /// Bytes this message occupied. The next message begins where it ends.
+    ///
+    /// Framing, not content: without it a caller cannot tell a body from the
+    /// request that follows, and has to guess which it is looking at.
+    message_len: usize,
 };
