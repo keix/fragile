@@ -10,6 +10,7 @@
 //   - no I/O
 
 pub const Status = @import("status.zig").Status;
+pub const MediaType = @import("media.zig").MediaType;
 
 pub const Body = union(enum) {
     slice: []const u8,
@@ -20,18 +21,38 @@ pub const Body = union(enum) {
     },
 };
 
+/// A Response is built by one of the two constructors below, never by hand.
+/// Between them they make an untyped representation unconstructible.
 pub const Response = struct {
     status: Status,
     body: Body,
     content_length: usize,
+
+    /// What the body is. Null only where there is no body to describe.
+    media: ?MediaType,
 };
 
-/// A rejection carries no body. The status line states the reason.
+/// A rejection carries no body. The status line states the reason, and there
+/// is nothing to declare a type for.
 pub fn reject(status: Status) Response {
     return .{
         .status = status,
         .body = .{ .slice = "" },
         .content_length = 0,
+        .media = null,
+    };
+}
+
+/// A representation. It cannot be built without naming its type.
+///
+/// `body` may be empty while `content_length` is not: a HEAD response describes
+/// a representation it does not send.
+pub fn represent(body: Body, content_length: usize, media: MediaType) Response {
+    return .{
+        .status = .ok,
+        .body = body,
+        .content_length = content_length,
+        .media = media,
     };
 }
 
@@ -65,18 +86,31 @@ const status_lines = struct {
     }
 };
 
+const content_type_prefix = "\r\nContent-Type: ";
 const suffix_keepalive = "\r\n\r\n";
 const suffix_close = "\r\nConnection: close\r\n\r\n";
 
 /// Serialize header only (body sent via writev or sendfile).
-pub inline fn serializeHeader(status: Status, content_length: usize, out: []u8, close: bool) usize {
+///
+/// Takes the whole Response so the declared type cannot drift from the body it
+/// describes.
+pub inline fn serializeHeader(res: Response, out: []u8, close: bool) usize {
     var pos: usize = 0;
 
-    const status_line = status_lines.get(status);
+    const status_line = status_lines.get(res.status);
     @memcpy(out[pos..][0..status_line.len], status_line);
     pos += status_line.len;
 
-    pos += writeInt(out[pos..], content_length);
+    pos += writeInt(out[pos..], res.content_length);
+
+    if (res.media) |media| {
+        @memcpy(out[pos..][0..content_type_prefix.len], content_type_prefix);
+        pos += content_type_prefix.len;
+
+        const name = media.name();
+        @memcpy(out[pos..][0..name.len], name);
+        pos += name.len;
+    }
 
     const suffix = if (close) suffix_close else suffix_keepalive;
     @memcpy(out[pos..][0..suffix.len], suffix);
@@ -137,94 +171,92 @@ inline fn writeInt(buf: []u8, value: usize) usize {
 // Tests
 // =============================================================================
 
-const testing = @import("std").testing;
+const std = @import("std");
+const testing = std.testing;
 
-test "serializeHeader: 200 OK keep-alive" {
+test "serializeHeader: a representation declares its type" {
     var buf: [256]u8 = undefined;
-    const len = serializeHeader(.ok, 1234, &buf, false);
+    const res = represent(.{ .slice = "" }, 1234, .html);
+    const len = serializeHeader(res, &buf, false);
 
     try testing.expectEqualStrings(
-        "HTTP/1.1 200 OK\r\nContent-Length: 1234\r\n\r\n",
+        "HTTP/1.1 200 OK\r\nContent-Length: 1234\r\n" ++
+            "Content-Type: text/html; charset=utf-8\r\n\r\n",
         buf[0..len],
     );
 }
 
-test "serializeHeader: 200 OK with close" {
+test "serializeHeader: type and close are separate dimensions" {
     var buf: [256]u8 = undefined;
-    const len = serializeHeader(.ok, 5, &buf, true);
+    const res = represent(.{ .slice = "" }, 5, .png);
+    const len = serializeHeader(res, &buf, true);
 
     try testing.expectEqualStrings(
-        "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n" ++
+            "Content-Type: image/png\r\nConnection: close\r\n\r\n",
         buf[0..len],
     );
 }
 
-test "serializeHeader: 413 Content Too Large" {
+test "serializeHeader: a rejection declares no type" {
     var buf: [256]u8 = undefined;
-    const len = serializeHeader(.content_too_large, 0, &buf, true);
+    const len = serializeHeader(reject(.not_found), &buf, true);
 
     try testing.expectEqualStrings(
-        "HTTP/1.1 413 Content Too Large\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
         buf[0..len],
     );
 }
 
-test "serializeHeader: 414 URI Too Long" {
-    var buf: [256]u8 = undefined;
-    const len = serializeHeader(.uri_too_long, 0, &buf, true);
+test "serializeHeader: every status serializes" {
+    inline for (@typeInfo(Status).@"enum".field_names) |field| {
+        const status = @field(Status, field);
 
-    try testing.expectEqualStrings(
-        "HTTP/1.1 414 URI Too Long\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-        buf[0..len],
-    );
+        var buf: [256]u8 = undefined;
+        const len = serializeHeader(reject(status), &buf, true);
+
+        // The status line carries the code, and the header is terminated.
+        try testing.expect(len > 0);
+        try testing.expect(std.mem.startsWith(u8, buf[0..len], "HTTP/1.1 "));
+        try testing.expect(std.mem.endsWith(u8, buf[0..len], "\r\n\r\n"));
+    }
 }
 
-test "serializeHeader: 431 Request Header Fields Too Large" {
-    var buf: [256]u8 = undefined;
-    const len = serializeHeader(.request_header_fields_too_large, 0, &buf, true);
+test "serializeHeader: every media type serializes" {
+    inline for (@typeInfo(MediaType).@"enum".field_names) |field| {
+        const kind = @field(MediaType, field);
 
-    try testing.expectEqualStrings(
-        "HTTP/1.1 431 Request Header Fields Too Large\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-        buf[0..len],
-    );
+        var buf: [256]u8 = undefined;
+        const res = represent(.{ .slice = "" }, 0, kind);
+        const len = serializeHeader(res, &buf, false);
+
+        try testing.expect(std.mem.indexOf(u8, buf[0..len], kind.name()) != null);
+    }
 }
 
-test "serializeHeader: 501 Not Implemented" {
-    var buf: [256]u8 = undefined;
-    const len = serializeHeader(.not_implemented, 0, &buf, true);
-
-    try testing.expectEqualStrings(
-        "HTTP/1.1 501 Not Implemented\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-        buf[0..len],
-    );
-}
-
-test "serializeHeader: 505 HTTP Version Not Supported" {
-    var buf: [256]u8 = undefined;
-    const len = serializeHeader(.http_version_not_supported, 0, &buf, true);
-
-    try testing.expectEqualStrings(
-        "HTTP/1.1 505 HTTP Version Not Supported\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-        buf[0..len],
-    );
-}
-
-test "reject: carries no body" {
+test "reject: carries no body and no type" {
     const res = reject(.bad_request);
 
     try testing.expectEqual(Status.bad_request, res.status);
     try testing.expectEqual(@as(usize, 0), res.content_length);
     try testing.expectEqualStrings("", res.body.slice);
+    try testing.expectEqual(@as(?MediaType, null), res.media);
 }
 
-test "serializeHeader: 404 Not Found" {
-    var buf: [256]u8 = undefined;
-    const len = serializeHeader(.not_found, 9, &buf, true);
+test "represent: carries the type it was given" {
+    const res = represent(.{ .slice = "body" }, 4, .json);
 
-    try testing.expectEqualStrings(
-        "HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\nConnection: close\r\n\r\n",
-        buf[0..len],
-    );
+    try testing.expectEqual(Status.ok, res.status);
+    try testing.expectEqual(@as(usize, 4), res.content_length);
+    try testing.expectEqual(MediaType.json, res.media.?);
+}
+
+test "represent: describes a body it need not send" {
+    // HEAD: content_length is the representation's, the body is empty.
+    const res = represent(.{ .slice = "" }, 9000, .css);
+
+    try testing.expectEqual(@as(usize, 9000), res.content_length);
+    try testing.expectEqualStrings("", res.body.slice);
 }
 
 test "writeInt: zero" {

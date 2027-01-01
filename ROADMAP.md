@@ -298,7 +298,7 @@ The exception is a closed list, not a direction of travel.
 **Done when:** Scope names exactly which parts of RFC 9110 are in scope, and the
 list is closed.
 
-#### 1. Name every representation
+#### 1. Name every representation — landed
 
 `src/http/media.zig`: extension → media type, as an exhaustive `switch` over a
 declared set. The chain v0.1 built gains one more link, and a type that is not

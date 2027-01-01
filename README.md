@@ -101,6 +101,9 @@ It does not interpret message semantics.
 
 It declares the type of what it serves. It does not inspect it.
 
+The document root is not a filesystem. It is a set of declared representations:
+a file whose type Fragile cannot name is not among them, and answers `404`.
+
 The following are in scope:
 
 - Request line parsing (method, path, protocol)
@@ -184,6 +187,7 @@ src/
     response.zig         -- defines Response and serializes to bytes
     status.zig           -- protocol data (200, 400, 404...)
     rejection.zig        -- maps rejection reason to status
+    media.zig            -- names the type of what is served
     handler.zig          -- defines Handler boundary
     http1/
       parser.zig         -- HTTP/1.1 parsing logic

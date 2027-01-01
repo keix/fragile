@@ -34,6 +34,7 @@ test {
     _ = @import("http/http1/parser.zig");
     _ = @import("http/response.zig");
     _ = @import("http/rejection.zig");
+    _ = @import("http/media.zig");
     _ = @import("server/connection.zig");
     _ = @import("server/loop.zig");
     _ = @import("net/sys/mem.zig");

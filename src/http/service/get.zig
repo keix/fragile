@@ -5,15 +5,19 @@
 //   - returns Response
 //   - no shared state (stack buffer only)
 //   - path traversal safe
+//   - serves nothing it cannot name
 //
 // non-goals:
 //   - no routing logic
 //   - no caching
+//   - no type detection
 
 const std = @import("std");
 const Request = @import("../request.zig").Request;
-const Response = @import("../response.zig").Response;
+const response = @import("../response.zig");
+const Response = response.Response;
 const Context = @import("../handler.zig").Context;
+const media = @import("../media.zig");
 const fd = @import("../../net/sys/fd.zig");
 
 /// Handle GET request.
@@ -22,6 +26,10 @@ pub fn handle(ctx: *const Context, req: Request, scratch: []u8) Response {
     var path_buf: [256]u8 = undefined;
 
     const file_path = mapRequestPath(ctx.root, req.path, &path_buf) orelse return not_found;
+
+    // A file whose type cannot be named is not a representation this server
+    // holds. Checked before opening: existence is beside the point.
+    const kind = media.typeOf(file_path) orelse return not_found;
 
     const file = fd.open(file_path) catch return not_found;
     const file_size = fd.size(file) catch {
@@ -40,19 +48,15 @@ pub fn handle(ctx: *const Context, req: Request, scratch: []u8) Response {
 
         if (n != file_size) return not_found;
 
-        return .{
-            .status = .ok,
-            .body = .{ .slice = body },
-            .content_length = file_size,
-        };
+        return response.represent(.{ .slice = body }, file_size, kind);
     }
 
     // Large file: sendfile path
-    return .{
-        .status = .ok,
-        .body = .{ .file = .{ .fd = file, .size = file_size, .owned = true } },
-        .content_length = file_size,
-    };
+    return response.represent(
+        .{ .file = .{ .fd = file, .size = file_size, .owned = true } },
+        file_size,
+        kind,
+    );
 }
 
 pub fn handleHead(ctx: *const Context, req: Request) Response {
@@ -60,16 +64,15 @@ pub fn handleHead(ctx: *const Context, req: Request) Response {
 
     const file_path = mapRequestPath(ctx.root, req.path, &path_buf) orelse return not_found;
 
+    const kind = media.typeOf(file_path) orelse return not_found;
+
     const file = fd.open(file_path) catch return not_found;
     defer fd.close(file);
 
     const file_size = fd.size(file) catch return not_found;
 
-    return .{
-        .status = .ok,
-        .body = .{ .slice = "" },
-        .content_length = file_size,
-    };
+    // The representation is described, not sent.
+    return response.represent(.{ .slice = "" }, file_size, kind);
 }
 
 fn mapRequestPath(root: []const u8, path: []const u8, path_buf: *[256]u8) ?[]const u8 {
@@ -87,4 +90,4 @@ fn mapRequestPath(root: []const u8, path: []const u8, path_buf: *[256]u8) ?[]con
     return result;
 }
 
-const not_found: Response = @import("../response.zig").reject(.not_found);
+const not_found: Response = response.reject(.not_found);
