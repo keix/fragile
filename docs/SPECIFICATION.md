@@ -75,6 +75,12 @@ leaves open.
 It is a set of declared representations: a file whose type Fragile cannot name
 is not among them, and answers `404`. The set is the Representation table below.
 
+**It does not interpret a query.** RFC 9112 3.2.1 makes the query a component
+of the request-target beside the path. Fragile resolves the path and discards
+the query, so `/a.css` and `/a.css?v=1` are the same representation. A server
+with resources that read their query would answer differently, and would still
+conform.
+
 **It declares the type of what it serves, and does not inspect it.** The
 declaration constrains the document root rather than describing it, so a root
 that contradicts it is misconfigured rather than misread.

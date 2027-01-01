@@ -604,7 +604,7 @@ if it stops being.
 #### 4. Close the deviations the freeze exposed — landed
 
 Freezing the vocabulary meant reading the document against RFC 9112 rather than
-against the code, and seven places came back where they disagree. They are not
+against the code, and eight places came back where they disagree. They are not
 framing, so they are not what this version is named after. They are closed here
 anyway: a release that tags a specification should not tag one with known
 deviations in it.
@@ -627,11 +627,12 @@ other way:
 | field-name accepts non-token characters | RFC 9110 §5.6.2 | landed |
 | a fragment in the request-target served as part of a filename | §3.2.2 | landed |
 
-And one is an answer of the wrong kind:
+And two are answers of the wrong kind:
 
 | deviation | clause | status |
 | --- | --- | --- |
 | bare LF answered `408` after five seconds, not `400` | §2.2 | landed |
+| a query was taken as part of the path, so every request carrying one answered `404` | §3.2.1 | landed |
 
 The last deserves its own note. A message with bare LF line endings is malformed,
 and Fragile treats it as incomplete: it waits for a terminator that will never
