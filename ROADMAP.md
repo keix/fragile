@@ -13,6 +13,68 @@ This document records what has landed and defines the next landing point. One at
 a time. What follows that one is a sketch, not a promise: Fragile does not
 reserve boundaries it cannot defend today.
 
+## Releases
+
+A release is a version whose property has been demonstrated, named so that it
+can be pointed at.
+
+It is a tag. A property that becomes true and stays true needs a point, not a
+line: a branch would be a second copy of a history that already exists. The tag
+message is the property and nothing else, so a reader who trusts the tag is
+trusting exactly one sentence.
+
+### The gate
+
+A release may be cut only when, at that commit:
+
+- `zig build test --summary all` passes, with nothing skipped
+- `sh smoke.sh` passes, Coverage section included
+- `zig fmt --check src/ build.zig` is clean
+- every step of the version is marked landed here
+- the compiler in `README.md` is the one `flake.lock` pins
+
+None of this is work done at release time. If the gate fails, the version had
+not landed, and the document was wrong to say so.
+
+### The compiler is part of the release
+
+No libc, one compiler. `flake.lock` pins it and `README.md` names it. "It
+builds" is not a property of the source alone, so a release states what it was
+built with.
+
+### Numbering
+
+`vMAJOR.MINOR.PATCH`
+
+**MINOR** counts properties. v0.1 is the first property that became true, v0.2
+the second. A version with no property is not a version.
+
+**PATCH** moves only to fix a released line after the mainline has passed it.
+That is also the only thing a release branch would be for, so neither exists
+until the first such fix is needed. Until then a patch number would name a line
+with no tenant.
+
+**MAJOR** becomes 1 when two things hold at once: the Scope list is closed —
+every item in it implemented and proven — and every bound the implementation
+declares has been reached. Scope closing is not enough on its own. A server that
+announces 1.0 while never having held 2048 connections is making the kind of
+undemonstrated claim this project exists to refuse.
+
+v0.3 closes the Scope list: `Message framing within a stream` is its last
+unimplemented item. The bound is v0.4. **1.0 is therefore the release after
+v0.4, and v0.3 is a release under 0.x** — the Scope being closed is not the same
+as its claims being true.
+
+### Where `master` begins
+
+The first release is where the mainline takes its name. `master` is cut at the
+release commit and becomes the default branch; `main` stops being the mainline
+at that point.
+
+One line, renamed at a point that means something, rather than at an arbitrary
+one. There is no second long-lived branch: the release is the tag, and `master`
+is where work continues from it.
+
 ## v0.1 — The rejection is total — landed
 
 > Every byte sequence that enters Fragile ends, in bounded time,
@@ -510,12 +572,35 @@ That is the claim this version exists to restore, so it is checked on a socket.
 **Done when:** a pipelined request is answered in `smoke.sh`, and the suite fails
 if it stops being.
 
+#### 4. Cut the release
+
+The gate above is checked, and then three things are named in git.
+
+`v0.1.0` and `v0.2.0` are tagged retroactively, at the commits where their
+properties became true:
+
+```
+v0.1.0   8dd4c97   The rejection is total.
+v0.2.0   233e3f9   The answer is defined.
+```
+
+This document has claimed both landed for some time while git could point at
+neither. The tags do not rewrite anything; they record where something already
+happened, which is the minimum a record owes a reader.
+
+`v0.3.0` is tagged at the commit that completes step 3, and `master` is cut
+there and made the default branch.
+
+**Done when:** every version this document calls landed has a tag, `master`
+points at the newest one, and the gate passed at each tagged commit.
+
 ### Not in v0.3
 
 - Chunked transfer encoding
 - More than one response in flight
 - Responses out of request order
 - The unmeasured bound, which is v0.4
+- A release branch, and a PATCH number: neither has a tenant yet
 
 ## After v0.3
 
