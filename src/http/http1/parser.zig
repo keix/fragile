@@ -202,10 +202,7 @@ pub fn findHeader(headers: []const u8, name: []const u8) ?[]const u8 {
 
         if (!std.ascii.eqlIgnoreCase(header_name, name)) continue;
 
-        if (colon + 2 > line.len) continue;
-        if (line[colon + 1] != ' ') continue;
-
-        const value = line[colon + 2 ..];
+        const value = trimOws(line[colon + 1 ..]);
 
         // field-value must be printable ASCII (%x20-7E)
         if (!isPrintableAscii(value)) continue;
@@ -253,6 +250,17 @@ fn hasLineFolding(headers: []const u8) bool {
     return false;
 }
 
+/// Optional whitespace, RFC 9112 5.2: OWS = *( SP / HTAB ).
+fn trimOws(s: []const u8) []const u8 {
+    var start: usize = 0;
+    while (start < s.len and (s[start] == ' ' or s[start] == '\t')) start += 1;
+
+    var end = s.len;
+    while (end > start and (s[end - 1] == ' ' or s[end - 1] == '\t')) end -= 1;
+
+    return s[start..end];
+}
+
 /// Visible ASCII: %x21-7E (! to ~)
 fn isVisibleAscii(s: []const u8) bool {
     for (s) |c| {
@@ -297,13 +305,10 @@ fn parseHeaderLine(line: []const u8) Error!Header {
     if (!isVisibleAscii(header_name))
         return error.InvalidHeader;
 
-    if (colon + 2 > line.len)
-        return error.InvalidHeader;
-
-    if (line[colon + 1] != ' ')
-        return error.InvalidHeader;
-
-    const value = line[colon + 2 ..];
+    // RFC 9112 5.2: field-line = field-name ":" OWS field-value OWS.
+    // OWS is *( SP / HTAB ), so it may be absent on either side. Requiring
+    // exactly one space rejected `Host:x`, which is well formed.
+    const value = trimOws(line[colon + 1 ..]);
 
     // field-value must be printable ASCII (%x20-7E)
     if (!isPrintableAscii(value))
@@ -551,11 +556,35 @@ test "header: reject malformed field beside a valid Host" {
     );
 }
 
-test "header: reject field with no space after colon" {
-    try testing.expectError(
-        error.InvalidHeader,
-        parse("GET / HTTP/1.1\r\nHost: x\r\nX-Bad:v\r\n\r\n"),
-    );
+test "header: OWS after the colon is optional" {
+    // RFC 9112 5.2: field-line = field-name ":" OWS field-value OWS, and OWS is
+    // *( SP / HTAB ). This answered InvalidHeader until the parser stopped
+    // requiring exactly one space, which rejected messages that are well formed.
+    const req = try parse("GET / HTTP/1.1\r\nHost:x\r\n\r\n");
+
+    try testing.expectEqualStrings("x", req.host);
+}
+
+test "header: OWS may be more than one space, and a tab" {
+    try testing.expectEqualStrings("x", (try parse("GET / HTTP/1.1\r\nHost:   x\r\n\r\n")).host);
+    try testing.expectEqualStrings("x", (try parse("GET / HTTP/1.1\r\nHost:\tx\r\n\r\n")).host);
+}
+
+test "header: trailing OWS is not part of the value" {
+    try testing.expectEqualStrings("x", (try parse("GET / HTTP/1.1\r\nHost: x  \r\n\r\n")).host);
+    try testing.expectEqualStrings("x", (try parse("GET / HTTP/1.1\r\nHost: x\t\r\n\r\n")).host);
+}
+
+test "header: internal space survives the trim" {
+    const req = try parse("GET / HTTP/1.1\r\nHost: x\r\nX-Custom:  hello world  \r\n\r\n");
+
+    try testing.expectEqualStrings("hello world", findHeader(req.headers, "X-Custom").?);
+}
+
+test "header: an empty field value is valid" {
+    const req = try parse("GET / HTTP/1.1\r\nHost: x\r\nX-Empty:\r\n\r\n");
+
+    try testing.expectEqualStrings("", findHeader(req.headers, "X-Empty").?);
 }
 
 test "header: accept request with no fields at all" {
