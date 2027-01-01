@@ -129,7 +129,8 @@ Each step is independently landable, in order.
 
 Delete `src/payload/` and `src/http/gate.zig`.  
 `Loop` and `Worker` drop the `gates` parameter.  
-Update Scope and Structure in `README.md`.
+Update Scope and Structure in `README.md`. (Structure has since moved to
+`docs/ARCHITECTURE.md`.)
 
 `payload/` promises content interpretation that Scope declares out of scope.
 `error.NotImplemented` is an undefined boundary in a tree that claims nothing is
