@@ -304,6 +304,14 @@ echo "=== Request Target ==="
 
 # RFC 9112 3.2 defines four forms, and which are legal depends on the method.
 # 3.2.2 makes accepting the absolute-form a MUST.
+
+# RFC 9112 3.2.1: origin-form = absolute-path [ "?" query ]. The query is a
+# component beside the path, and this server does not interpret it.
+check "query does not hide the file"  "200" "$(status 'GET /index.html?v=1 HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n')"
+check "query on the root"             "200" "$(status 'GET /?v=1 HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n')"
+check "empty query"                   "200" "$(status 'GET /index.html? HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n')"
+check "query does not hide the type"  "text/html; charset=utf-8" "$(curl -s -o /dev/null -w '%{content_type}' 'http://127.0.0.1:'$PORT'/index.html?v=1')"
+check "query does not open traversal" "404" "$(status 'GET /../etc/passwd?v=1 HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n')"
 check "absolute-form served"        "200" "$(status 'GET http://x/index.html HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n')"
 check "absolute-form, no path"      "200" "$(status 'GET http://x HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n')"
 check "absolute-form, https scheme" "200" "$(status 'GET https://x/ HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n')"

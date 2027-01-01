@@ -33,6 +33,8 @@ pub const Header = struct {
 
 pub const Request = struct {
     method: Method,
+    /// The absolute-path alone. A query is a separate component of the
+    /// request-target (RFC 9112 3.2.1) and is not part of it.
     path: []const u8,
     protocol: Protocol,
     host: []const u8,

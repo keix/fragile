@@ -175,6 +175,16 @@ const Target = struct {
     host: ?[]const u8 = null,
 };
 
+/// The absolute-path of a target, without its query.
+///
+/// RFC 9112 3.2.1: the query is a component beside the path, not inside it.
+/// Concatenating the whole target onto the document root looked for a file
+/// named after the query, so every request carrying one answered 404.
+fn pathOf(target: []const u8) []const u8 {
+    const q = std.mem.indexOfScalar(u8, target, '?') orelse return target;
+    return target[0..q];
+}
+
 /// The raw request-target: the second of the three request-line words.
 ///
 /// Rejects consecutive spaces, which would make the division ambiguous.
@@ -212,7 +222,7 @@ fn parseTarget(target: []const u8, method: Method) ?Target {
     // origin-form may carry "://" inside its query, and an absolute-form never
     // begins with a slash. Looking for the scheme first rejects
     // /r?to=http://x/, which is an ordinary path.
-    if (target[0] == '/') return .{ .path = target };
+    if (target[0] == '/') return .{ .path = pathOf(target) };
 
     // absolute-form: scheme "://" authority path-abempty (3.2.2). A server
     // MUST accept it, even though a 1.1 client sends it only to proxies.
@@ -235,7 +245,7 @@ fn parseTarget(target: []const u8, method: Method) ?Target {
         return .{
             // No path at all addresses the root. A query is not a path, so a
             // target of the form http://h?q reaches the root as well.
-            .path = if (end < rest.len and rest[end] == '/') rest[end..] else "/",
+            .path = if (end < rest.len and rest[end] == '/') pathOf(rest[end..]) else "/",
             .host = authority,
         };
     }
@@ -514,9 +524,20 @@ test "path: with segments" {
     try testing.expectEqualStrings("/foo/bar", req.path);
 }
 
-test "path: with query" {
+test "path: a query is not part of the path" {
+    // RFC 9112 3.2.1: origin-form = absolute-path [ "?" query ]. The query sat
+    // in the path until now, and was concatenated onto the document root, so
+    // every request carrying one looked for a file named after it.
     const req = try parse("GET /search?q=test HTTP/1.1\r\nHost: x\r\n\r\n");
-    try testing.expectEqualStrings("/search?q=test", req.path);
+    try testing.expectEqualStrings("/search", req.path);
+}
+
+test "path: an empty query is still not part of the path" {
+    try testing.expectEqualStrings("/a", (try parse("GET /a? HTTP/1.1\r\nHost: x\r\n\r\n")).path);
+}
+
+test "path: the root with a query is still the root" {
+    try testing.expectEqualStrings("/", (try parse("GET /?v=1 HTTP/1.1\r\nHost: x\r\n\r\n")).path);
 }
 
 test "path: reject not starting with slash" {
@@ -949,10 +970,11 @@ test "target: an absolute-form with no path addresses the root" {
     try testing.expectEqualStrings("example.com", req.host);
 }
 
-test "target: absolute-form keeps its query" {
+test "target: an absolute-form's query is not part of its path either" {
     const req = try parse("GET http://h/a?b=c HTTP/1.1\r\nHost: x\r\n\r\n");
 
-    try testing.expectEqualStrings("/a?b=c", req.path);
+    try testing.expectEqualStrings("/a", req.path);
+    try testing.expectEqualStrings("h", req.host);
 }
 
 test "target: the scheme is case-insensitive" {
@@ -1013,7 +1035,8 @@ test "target: an origin-form may carry a URL in its query" {
     // "/r?to=http", and rejected an ordinary path.
     const req = try parse("GET /r?to=http://x/ HTTP/1.1\r\nHost: x\r\n\r\n");
 
-    try testing.expectEqualStrings("/r?to=http://x/", req.path);
+    // The query holds a URL and the path does not: both halves of the point.
+    try testing.expectEqualStrings("/r", req.path);
     try testing.expectEqualStrings("x", req.host);
 }
 
@@ -1065,5 +1088,5 @@ test "target: a deeper path survives the authority split" {
     const req = try parse("GET http://h/a/b/c.css?v=1 HTTP/1.1\r\nHost: x\r\n\r\n");
 
     try testing.expectEqualStrings("h", req.host);
-    try testing.expectEqualStrings("/a/b/c.css?v=1", req.path);
+    try testing.expectEqualStrings("/a/b/c.css", req.path);
 }
