@@ -22,6 +22,7 @@
 #   InvalidHeader                 400 Bad Request
 #   InvalidContentLength          400 Bad Request
 #   MissingHost                   400 Bad Request
+#   InvalidHost                   400 Bad Request
 #   DuplicateHost                 400 Bad Request
 #   DuplicateContentLength        400 Bad Request
 #   ObsoleteLineFolding           400 Bad Request
@@ -229,6 +230,13 @@ echo "=== Host Header (400) ==="
 
 check "missing Host" "400" "$(status 'GET / HTTP/1.1\r\nConnection: close\r\n\r\n')"
 check "duplicate Host" "400" "$(status 'GET / HTTP/1.1\r\nHost: a\r\nHost: b\r\nConnection: close\r\n\r\n')"
+# RFC 9112 3.2 puts an invalid Host value beside a missing and a duplicated one.
+check "Host with a space"      "400" "$(status 'GET / HTTP/1.1\r\nHost: a b\r\nConnection: close\r\n\r\n')"
+check "Host with a path"       "400" "$(status 'GET / HTTP/1.1\r\nHost: x/y\r\nConnection: close\r\n\r\n')"
+check "Host with a bad port"   "400" "$(status 'GET / HTTP/1.1\r\nHost: x:abc\r\nConnection: close\r\n\r\n')"
+check "empty Host"             "400" "$(status 'GET / HTTP/1.1\r\nHost:\r\nConnection: close\r\n\r\n')"
+check "Host with a port"       "200" "$(status 'GET / HTTP/1.1\r\nHost: x:8080\r\nConnection: close\r\n\r\n')"
+check "Host as an IP-literal"  "200" "$(status 'GET / HTTP/1.1\r\nHost: [::1]:8080\r\nConnection: close\r\n\r\n')"
 
 echo ""
 echo "=== Content-Length (400) ==="
@@ -428,6 +436,22 @@ for name in $(sed -n '/pub fn name(self: MediaType)/,/^    }/p' src/http/media.z
     grep -q "$(echo "$name" | tr '~' ' ')" "$0" || missing="$missing $name"
 done
 check "every media type is proven on the wire" "" "$missing"
+
+# Every name docs/CONFORMANCE.md cites as evidence must exist. A table that
+# cites a proof nobody wrote is an assertion wearing a citation.
+missing=""
+for name in $(grep -oE '`[a-zA-Z][^`]*`' docs/CONFORMANCE.md | tr -d '`' |
+              grep -E '^[a-z][a-zA-Z-]*: ' | sort -u | tr ' ' '\036'); do
+    plain=$(echo "$name" | tr '\036' ' ')
+    if grep -qF "test \"$plain\"" src/http/*.zig src/http/*/*.zig src/server/*.zig src/net/sys/*.zig 2>/dev/null; then
+        continue
+    fi
+    if grep -qF "check \"$plain\"" "$0"; then
+        continue
+    fi
+    missing="$missing [$plain]"
+done
+check "every cited proof exists" "" "$missing"
 
 echo ""
 echo "=== Summary ==="

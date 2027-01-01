@@ -189,6 +189,7 @@ without appearing here.
 | `InvalidHeader` | `bad_request` |
 | `InvalidContentLength` | `bad_request` |
 | `MissingHost` | `bad_request` |
+| `InvalidHost` | `bad_request` |
 | `DuplicateHost` | `bad_request` |
 | `DuplicateContentLength` | `bad_request` |
 | `ObsoleteLineFolding` | `bad_request` |
