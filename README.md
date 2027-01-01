@@ -37,6 +37,32 @@ zig build run
 curl http://localhost:8080
 ```
 
+## Nix package
+
+The same locked compiler builds the package and runs the unit tests:
+
+```sh
+nix build
+nix flake check
+```
+
+Run the packaged binary against the bundled document root:
+
+```sh
+FRAGILE_ROOT="$(pwd)/result/share/fragile/public" nix run .
+```
+
+Or install it into your profile and provide your own document root:
+
+```sh
+nix profile install .
+FRAGILE_ROOT=/path/to/public fragile
+```
+
+The package does not start a service or change the default document root
+(`./public`). The bundled files in the Nix store are read-only; set
+`FRAGILE_ROOT` to a separate directory to serve your own files.
+
 ## Testing
 
 ### Smoke Test
