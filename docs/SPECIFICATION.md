@@ -149,6 +149,7 @@ without appearing here.
 | `InvalidLineEnding` | `bad_request` |
 | `InvalidRequestLine` | `bad_request` |
 | `FramingConflict` | `bad_request` |
+| `MalformedVersion` | `bad_request` |
 | `InvalidPath` | `bad_request` |
 | `InvalidHeader` | `bad_request` |
 | `InvalidContentLength` | `bad_request` |
@@ -158,7 +159,7 @@ without appearing here.
 | `ObsoleteLineFolding` | `bad_request` |
 | `InvalidMethod` | `not_implemented` |
 | `TransferEncodingNotSupported` | `not_implemented` |
-| `InvalidProtocol` | `http_version_not_supported` |
+| `UnsupportedVersion` | `http_version_not_supported` |
 
 ### Overflow
 

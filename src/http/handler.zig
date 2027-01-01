@@ -57,7 +57,25 @@ pub fn dispatch(ctx: *Context, req: Request, scratch: []u8) Response {
     return handler(ctx, req, scratch);
 }
 
-const method_not_allowed: Response = @import("response.zig").reject(.method_not_allowed);
+/// The methods this dispatcher has handlers for, as a field value.
+///
+/// Derived from the table rather than written beside it: adding a handler adds
+/// it here, and there is no second place to forget. RFC 9110 15.5.6 requires
+/// the list on a 405, and a list that disagreed with the table would be worse
+/// than none.
+const allowed_methods = blk: {
+    var list: []const u8 = "";
+
+    for (@typeInfo(Method).@"enum".field_names) |name| {
+        if (table.get(@field(Method, name)) == null) continue;
+        list = if (list.len == 0) name else list ++ ", " ++ name;
+    }
+
+    break :blk list;
+};
+
+const method_not_allowed: Response =
+    @import("response.zig").rejectWithAllow(.method_not_allowed, allowed_methods);
 
 // =============================================================================
 // Dispatch Table
@@ -86,4 +104,43 @@ fn handleGet(ctx: *Context, req: Request, scratch: []u8) Response {
 fn handleHead(ctx: *Context, req: Request, scratch: []u8) Response {
     _ = scratch;
     return get_service.handleHead(ctx, req);
+}
+
+// =============================================================================
+// Tests
+// =============================================================================
+
+const std = @import("std");
+const testing = std.testing;
+
+test "allowed_methods: derived from the table, in declaration order" {
+    try testing.expectEqualStrings("GET, HEAD", allowed_methods);
+}
+
+test "allowed_methods: every listed method has a handler, and no other does" {
+    inline for (@typeInfo(Method).@"enum".field_names) |name| {
+        const listed = std.mem.indexOf(u8, allowed_methods, name) != null;
+        const handled = table.get(@field(Method, name)) != null;
+
+        try testing.expectEqual(handled, listed);
+    }
+}
+
+test "dispatch: a method with no handler is answered 405 with Allow" {
+    var ctx = Context{};
+    var scratch: [64]u8 = undefined;
+
+    const res = dispatch(&ctx, .{
+        .method = .POST,
+        .path = "/",
+        .protocol = .http11,
+        .host = "x",
+        .content_length = null,
+        .body = "",
+        .headers = "",
+        .message_len = 0,
+    }, &scratch);
+
+    try testing.expectEqual(@import("status.zig").Status.method_not_allowed, res.status);
+    try testing.expectEqualStrings("GET, HEAD", res.allow.?);
 }

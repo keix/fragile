@@ -606,9 +606,11 @@ if it stops being.
 #### 4. Close the deviations the freeze exposed — landed
 
 Freezing the vocabulary meant reading the document against RFC 9112 rather than
-against the code, and ten places came back where they disagree. Three of those
-were found by asking the same question a second time, after the first eight were
-closed -- which is its own finding about how much one pass is worth. They are not
+against the code, and thirteen places came back where they disagree. Eight came
+from the first pass, two from a second, three from a third -- which is its own
+finding about how much one pass is worth. The third pass was the first to read
+RFC 9110's response requirements rather than RFC 9112's parsing ones, and it
+found the only deviation in what Fragile sends rather than in what it accepts. They are not
 framing, so they are not what this version is named after. They are closed here
 anyway: a release that tags a specification should not tag one with known
 deviations in it.
@@ -622,7 +624,7 @@ RFC 9112 calls well formed, which is the opposite of what Scope claims:
 | `Connection: keep-alive, close` ignored | §9.6 | landed |
 | absolute-form rejected, an explicit MUST | §3.2.2 | landed |
 
-Three are Fragile being looser than the RFC, which is the same failure facing the
+Four are Fragile being looser than the RFC, which is the same failure facing the
 other way:
 
 | deviation | clause | status |
@@ -630,6 +632,13 @@ other way:
 | `Content-Length: +0` accepted; `1*DIGIT` | §6.2 | landed |
 | field-name accepts non-token characters | RFC 9110 §5.6.2 | landed |
 | a fragment in the request-target served as part of a filename | §3.2.2 | landed |
+| obs-text in a field value rejected, where it is opaque data | RFC 9110 §5.5 | landed |
+
+One was missing from what Fragile sends rather than from what it accepts:
+
+| deviation | clause | status |
+| --- | --- | --- |
+| no `Allow` on a `405`, which is a MUST | RFC 9110 §15.5.6 | landed |
 
 And four are answers of the wrong kind:
 
@@ -639,6 +648,7 @@ And four are answers of the wrong kind:
 | a query was taken as part of the path, so every request carrying one answered `404` | §3.2.1 | landed |
 | a malformed request line answered `501` or `400` depending on where it broke | §3 | landed |
 | `Transfer-Encoding` beside `Content-Length` answered `501`, not the MUST-`400` | §6.1 | landed |
+| a malformed HTTP-version answered `505`, as though it were a version | §2.3 | landed |
 
 The last deserves its own note. A message with bare LF line endings is malformed,
 and Fragile treats it as incomplete: it waits for a terminator that will never

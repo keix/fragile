@@ -31,6 +31,11 @@ pub const Response = struct {
 
     /// What the body is. Null only where there is no body to describe.
     media: ?MediaType,
+
+    /// The methods the target resource supports. RFC 9110 15.5.6 makes this a
+    /// MUST on a 405, and only the dispatcher knows the answer, so it is
+    /// carried rather than guessed at here.
+    allow: ?[]const u8 = null,
 };
 
 /// A rejection carries no body. The status line states the reason, and there
@@ -42,6 +47,15 @@ pub fn reject(status: Status) Response {
         .content_length = 0,
         .media = null,
     };
+}
+
+/// A rejection that names the methods the resource does support.
+///
+/// RFC 9110 15.5.6: an origin server MUST send Allow on a 405.
+pub fn rejectWithAllow(status: Status, allow: []const u8) Response {
+    var res = reject(status);
+    res.allow = allow;
+    return res;
 }
 
 /// A representation. It cannot be built without naming its type.
@@ -87,6 +101,7 @@ const status_lines = struct {
     }
 };
 
+const allow_prefix = "\r\nAllow: ";
 const date_prefix = "\r\nDate: ";
 const content_type_prefix = "\r\nContent-Type: ";
 const suffix_keepalive = "\r\n\r\n";
@@ -112,6 +127,13 @@ pub inline fn serializeHeader(res: Response, wall_seconds: i64, out: []u8, close
     pos += date_prefix.len;
     date.write(out[pos..][0..date.len], wall_seconds);
     pos += date.len;
+
+    if (res.allow) |allow| {
+        @memcpy(out[pos..][0..allow_prefix.len], allow_prefix);
+        pos += allow_prefix.len;
+        @memcpy(out[pos..][0..allow.len], allow);
+        pos += allow.len;
+    }
 
     if (res.media) |media| {
         @memcpy(out[pos..][0..content_type_prefix.len], content_type_prefix);

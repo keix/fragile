@@ -35,6 +35,7 @@ pub fn statusOf(err: Error) ?Status {
         error.InvalidLineEnding,
         error.InvalidRequestLine,
         error.FramingConflict,
+        error.MalformedVersion,
         error.InvalidPath,
         error.InvalidHeader,
         error.InvalidContentLength,
@@ -50,7 +51,7 @@ pub fn statusOf(err: Error) ?Status {
         => .not_implemented,
 
         // Well formed. The version is refused.
-        error.InvalidProtocol,
+        error.UnsupportedVersion,
         => .http_version_not_supported,
     };
 }
@@ -102,7 +103,7 @@ test "rejection: unsupported transfer coding answers 501" {
 }
 
 test "rejection: refused version answers 505" {
-    try testing.expectEqual(Status.http_version_not_supported, statusOf(error.InvalidProtocol).?);
+    try testing.expectEqual(Status.http_version_not_supported, statusOf(error.UnsupportedVersion).?);
 }
 
 test "rejection: incomplete is not a rejection" {
