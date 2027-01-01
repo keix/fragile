@@ -135,11 +135,16 @@ test "driveWrite: a finished response on a reused connection rearms for read" {
 
     var conn = staged(fds[0], "HEADER", "BODY");
     conn.keep_alive = true;
+
+    // The request that is being answered occupied the whole buffer, so
+    // nothing follows it.
     conn.read_pos = 7;
+    conn.message_len = 7;
 
     try testing.expectEqual(Step.rearm_read, try driveWrite(&conn));
 
-    // finishResponse resets, so the next request starts from nothing.
+    // finishResponse resets: reading again, response state cleared, and the
+    // buffer holding only what the finished message did not consume.
     try testing.expectEqual(State.reading, conn.state);
     try testing.expectEqual(@as(usize, 0), conn.read_pos);
     try testing.expect(conn.out.done());
@@ -273,4 +278,20 @@ test "finishResponse: keep-alive decides between rearm and close" {
 
     conn.keep_alive = false;
     try testing.expectEqual(Step.close, finishResponse(&conn));
+}
+
+test "driveWrite: a reused connection keeps the message after the one it answered" {
+    // The driver does not know what a message is, but it must not destroy one.
+    const fds = try socketPair();
+    defer sys_fd.close(fds[1]);
+
+    var conn = staged(fds[0], "HEADER", "BODY");
+    conn.keep_alive = true;
+
+    @memcpy(conn.read_buf[0..11], "FIRSTSECOND");
+    conn.read_pos = 11;
+    conn.message_len = 5;
+
+    try testing.expectEqual(Step.rearm_read, try driveWrite(&conn));
+    try testing.expectEqualStrings("SECOND", conn.buffer());
 }

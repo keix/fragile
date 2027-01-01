@@ -109,6 +109,13 @@ pub const Connection = struct {
     /// Bytes read and discarded while draining.
     drained: usize,
 
+    /// Bytes occupied by the message currently being answered.
+    ///
+    /// The loop sets it from the parsed request; reset keeps whatever followed
+    /// it. Like `last_active`, this is a number the connection is told, not one
+    /// it works out: the length of a message is the parser's knowledge.
+    message_len: usize,
+
     out: Outgoing,
     file: FileSend,
 
@@ -123,15 +130,34 @@ pub const Connection = struct {
             .write_armed = false,
             .last_active = now,
             .drained = 0,
+            .message_len = 0,
             .out = .{},
             .file = .{},
         };
     }
 
-    /// Reset for next request (keep-alive)
+    /// Reset for the next request (keep-alive).
+    ///
+    /// The buffer is compacted, not cleared. Bytes that arrived after the
+    /// finished message are the next message: they were received, and
+    /// discarding them would drop a request the server has already accepted.
     pub fn reset(self: *Connection) void {
         self.file.close();
-        self.read_pos = 0;
+
+        const consumed = @min(self.message_len, self.read_pos);
+        const remaining = self.read_pos - consumed;
+
+        if (remaining > 0) {
+            // Regions overlap: the remainder moves toward the front.
+            std.mem.copyForwards(
+                u8,
+                self.read_buf[0..remaining],
+                self.read_buf[consumed..self.read_pos],
+            );
+        }
+
+        self.read_pos = remaining;
+        self.message_len = 0;
         self.write_armed = false;
         self.drained = 0;
         self.out.reset();
@@ -328,4 +354,81 @@ test "received: true once a byte has arrived" {
 
     conn.read_pos = 1;
     try testing.expect(conn.received());
+}
+
+test "reset: with nothing after the message, the buffer empties" {
+    var conn = Connection.init(0, 0);
+    @memcpy(conn.read_buf[0..4], "GET ");
+    conn.read_pos = 4;
+    conn.message_len = 4;
+
+    conn.reset();
+
+    try testing.expectEqual(@as(usize, 0), conn.read_pos);
+    try testing.expect(!conn.received());
+}
+
+test "reset: the remainder survives the response before it" {
+    var conn = Connection.init(0, 0);
+    @memcpy(conn.read_buf[0..11], "FIRSTSECOND");
+    conn.read_pos = 11;
+    conn.message_len = 5;
+
+    conn.reset();
+
+    try testing.expectEqual(@as(usize, 6), conn.read_pos);
+    try testing.expectEqualStrings("SECOND", conn.buffer());
+}
+
+test "reset: the remainder moves to the front, not just the length" {
+    // A length without the bytes at the front would parse the wrong thing.
+    var conn = Connection.init(0, 0);
+    @memcpy(conn.read_buf[0..27], "GET / HTTP/1.1\r\nHost: x\r\n\r\n");
+    @memcpy(conn.read_buf[27..31], "NEXT");
+    conn.read_pos = 31;
+    conn.message_len = 27;
+
+    conn.reset();
+
+    try testing.expectEqualStrings("NEXT", conn.buffer());
+}
+
+test "reset: clears the length so the next message is not charged for this one" {
+    var conn = Connection.init(0, 0);
+    conn.read_pos = 11;
+    conn.message_len = 5;
+
+    conn.reset();
+    try testing.expectEqual(@as(usize, 0), conn.message_len);
+
+    // A second reset must not consume another five bytes.
+    conn.reset();
+    try testing.expectEqual(@as(usize, 6), conn.read_pos);
+}
+
+test "reset: a length beyond what was read consumes everything" {
+    // Defensive: the loop sets message_len from a request parsed out of this
+    // same buffer, so it cannot exceed read_pos. Saturating beats wrapping.
+    var conn = Connection.init(0, 0);
+    conn.read_pos = 4;
+    conn.message_len = 99;
+
+    conn.reset();
+
+    try testing.expectEqual(@as(usize, 0), conn.read_pos);
+}
+
+test "reset: state returns to reading with the remainder in place" {
+    var conn = Connection.init(0, 0);
+    @memcpy(conn.read_buf[0..8], "ONETWO__");
+    conn.read_pos = 6;
+    conn.message_len = 3;
+    conn.state = .writing;
+    conn.write_armed = true;
+
+    conn.reset();
+
+    try testing.expectEqual(State.reading, conn.state);
+    try testing.expect(!conn.write_armed);
+    try testing.expectEqualStrings("TWO", conn.buffer());
 }

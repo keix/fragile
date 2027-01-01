@@ -465,15 +465,24 @@ two files.
 **Done when:** `parse` reports where the message ends, and no well-formed request
 is rejected because of bytes that follow it.
 
-#### 1. Carry the remainder
+#### 1. Carry the remainder — landed
 
 `Connection.reset` compacts rather than zeroes: bytes beyond the finished message
 move to the front of the buffer, and `read_pos` keeps them.
 
-This changes no behavior on its own — the remainder survives but nothing looks at
-it until the next event, which a pipelining client will not send. The property
-holds only after step 2. The step is still separable, and its claim is testable
-without a socket.
+This step was expected to change no behavior, on the reasoning that nothing looks
+at the remainder until an event a pipelining client will not send. That was
+wrong, and wrong in a useful direction. The remainder leaves `read_pos` above
+zero, so the sweep sees a connection in `reading` that has received something,
+and answers it `408` instead of dropping it:
+
+```
+before:  200            (the second request vanishes)
+after:   200, then 408  (the second request is answered, wrongly)
+```
+
+v0.1's invariant is restored here: a received byte is answered. Step 2 makes the
+answer the right one.
 
 **Done when:** a byte received and not yet consumed survives the response that
 preceded it.
