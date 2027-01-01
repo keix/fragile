@@ -33,7 +33,7 @@ A release may be cut only when, at that commit:
 - every step of the version is marked landed here
 - the compiler in `README.md` is the one `flake.lock` pins
 - the vocabulary in `docs/SPECIFICATION.md` matches the switches it is
-  transcribed from
+  transcribed from, and its response fields match what the serializer writes
 
 None of this is work done at release time. If the gate fails, the version had
 not landed, and the document was wrong to say so.

@@ -28,7 +28,12 @@ This implementation defines message syntax (RFC 9112).
 Caching (RFC 9111) is intentionally out of scope.
 
 So is semantics (RFC 9110), except where the wire requires it of an origin
-server: `Date` (§6.6.1) and `Content-Type` (§8.3). Nothing else.
+server: `Date` (§6.6.1), `Content-Type` (§8.3) and `Allow` (§15.5.6). Nothing
+else.
+
+`Allow` joined the list late. It is a MUST on a 405, and its absence went
+unnoticed through three readings of this document because every one of them read
+what Fragile accepts and none read what it sends.
 
 The exception is a closed list, not a direction of travel.
 
@@ -43,13 +48,15 @@ It does not interpret message semantics.
 
 The following are in scope:
 
-- Request line parsing (method, path, protocol)
+- Request line parsing (method, request-target, HTTP-version)
+- Request-target forms: origin, absolute, authority, asterisk
 - Header parsing (strict format)
 - Content-Length handling
 - Message completeness validation
 - Message framing within a stream (pipelined requests)
 - Response serialization
 - Representation metadata (`Content-Type`, `Date`)
+- Response fields the wire requires (`Allow` on a 405)
 - Connection lifecycle management (keep-alive)
 
 The following are out of scope:
@@ -117,11 +124,32 @@ different ones and still conform.
 ## Vocabulary
 
 Each table below is an exhaustive switch somewhere in `src/http/`, so a value
-that is not here cannot reach the wire.
+that is not here cannot reach the wire. The first is the exception: the fields a
+response may carry are a list, not a switch, and the only thing keeping it
+honest is that one file writes them all.
 
 The tables are transcribed from those switches by hand. Between releases nothing
 checks that they still match; the release gate is where they are confirmed, and
 the tag is what freezes them.
+
+### Response fields
+
+Every field Fragile can put on the wire, and when. There are no others: the
+serializer writes these and the status line, and nothing assembles a header
+anywhere else.
+
+| field | sent | clause |
+| --- | --- | --- |
+| `Content-Length` | on every response | RFC 9112 §6.2 |
+| `Date` | on every response | RFC 9110 §6.6.1 |
+| `Content-Type` | on a representation, and only there | RFC 9110 §8.3 |
+| `Allow` | on a `405`, and only there | RFC 9110 §15.5.6 |
+| `Connection: close` | when the response ends the connection | RFC 9112 §9.6 |
+
+This table was added after `Allow` was found missing. The rejection table below
+had been read four times and the response side none, because there was nothing
+here to read: a vocabulary that lists only what arrives describes half a
+protocol.
 
 ### Status
 
