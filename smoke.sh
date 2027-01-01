@@ -1,8 +1,11 @@
 #!/bin/sh
 # Smoke test for Fragile HTTP server
 #
-# Every rejection reason and every status is proven here, on a socket.
-# Unit tests define the accepted syntax; these define the answer.
+# Every rejection reason, every status and every media type is proven here, on
+# a socket. Unit tests define the accepted syntax; these define the answer.
+#
+# The Coverage section at the end checks all three claims against the source,
+# so none of them can be asserted without being true.
 #
 #   reason                        status
 #   ----------------------------  ------------------------------------
@@ -73,6 +76,58 @@ echo "=== Resource (404) ==="
 
 check "missing file" "404" "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:$PORT/nope)"
 check "missing file via HEAD" "404" "$(curl -s -o /dev/null -w '%{http_code}' -I http://127.0.0.1:$PORT/nope)"
+
+echo ""
+echo "=== Media Types ==="
+
+# Every declared type, served from a real file. The table in media.zig is the
+# specification; these are it, on a socket.
+for ext in css js json txt svg png jpeg jpg ico woff2; do
+    echo "x" > "public/smoke.$ext"
+done
+
+served() {
+    curl -s -o /dev/null -w '%{content_type}' "http://127.0.0.1:$PORT/$1"
+}
+
+check "html"  "text/html; charset=utf-8"       "$(served '')"
+check "css"   "text/css; charset=utf-8"        "$(served smoke.css)"
+check "js"    "text/javascript; charset=utf-8" "$(served smoke.js)"
+check "json"  "application/json"               "$(served smoke.json)"
+check "txt"   "text/plain; charset=utf-8"      "$(served smoke.txt)"
+check "svg"   "image/svg+xml"                  "$(served smoke.svg)"
+check "png"   "image/png"                      "$(served smoke.png)"
+check "jpeg"  "image/jpeg"                     "$(served smoke.jpeg)"
+check "jpg"   "image/jpeg"                     "$(served smoke.jpg)"
+check "ico"   "image/x-icon"                   "$(served smoke.ico)"
+check "woff2" "font/woff2"                     "$(served smoke.woff2)"
+
+for ext in css js json txt svg png jpeg jpg ico woff2; do
+    rm -f "public/smoke.$ext"
+done
+
+echo ""
+echo "=== Path ==="
+
+# Safety rests on two things: the guard below, and decoding nothing. Neither is
+# allowed to regress unobserved.
+check "traversal"              "404" "$(status 'GET /../etc/passwd HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n')"
+check "traversal, nested"      "404" "$(status 'GET /a/../../etc/passwd HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n')"
+check "traversal, doubled"     "404" "$(status 'GET /....//etc/passwd HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n')"
+check "traversal, encoded"     "404" "$(status 'GET /%2e%2e/etc/passwd HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n')"
+check "traversal, encoded sep" "404" "$(status 'GET /..%2Fetc%2Fpasswd HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n')"
+check "absolute escape"        "404" "$(status 'GET //etc/passwd HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n')"
+check "NUL in path"            "400" "$(status 'GET /a\x00b.html HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n')"
+check "dot segment is not traversal" "200" "$(status 'GET /./index.html HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n')"
+
+# O_NOFOLLOW: the final component must be the file, not a link to it.
+ln -sf /etc/hostname public/smoke-link.txt
+echo "real" > public/smoke-real.txt
+
+check "symlink not followed" "404" "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:$PORT/smoke-link.txt)"
+check "regular file still served" "200" "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:$PORT/smoke-real.txt)"
+
+rm -f public/smoke-link.txt public/smoke-real.txt
 
 echo ""
 echo "=== Representation ==="
@@ -211,6 +266,13 @@ for reason in $(sed -n '/^pub const Error = error{/,/^};/p' src/http/http1/parse
     grep -q "#   $reason" "$0" || missing="$missing $reason"
 done
 check "every rejection reason is accounted for" "" "$missing"
+
+missing=""
+for name in $(sed -n '/pub fn name(self: MediaType)/,/^    }/p' src/http/media.zig |
+              grep -oE '"[^"]+"' | tr -d '"' | tr ' ' '~'); do
+    grep -q "$(echo "$name" | tr '~' ' ')" "$0" || missing="$missing $name"
+done
+check "every media type is proven on the wire" "" "$missing"
 
 echo ""
 echo "=== Summary ==="

@@ -91,3 +91,53 @@ fn mapRequestPath(root: []const u8, path: []const u8, path_buf: *[256]u8) ?[]con
 }
 
 const not_found: Response = response.reject(.not_found);
+
+// =============================================================================
+// Tests
+// =============================================================================
+
+const testing = std.testing;
+
+fn mapped(path: []const u8) ?[]const u8 {
+    const buf = struct {
+        var storage: [256]u8 = undefined;
+    };
+    return mapRequestPath("./public", path, &buf.storage);
+}
+
+test "mapRequestPath: root becomes the index" {
+    try testing.expectEqualStrings("./public/index.html", mapped("/").?);
+}
+
+test "mapRequestPath: a path is appended to the root" {
+    try testing.expectEqualStrings("./public/a.css", mapped("/a.css").?);
+    try testing.expectEqualStrings("./public/dir/a.png", mapped("/dir/a.png").?);
+}
+
+test "mapRequestPath: traversal is rejected" {
+    try testing.expectEqual(@as(?[]const u8, null), mapped("/../etc/passwd"));
+    try testing.expectEqual(@as(?[]const u8, null), mapped("/.."));
+    try testing.expectEqual(@as(?[]const u8, null), mapped("/a/../../etc/passwd"));
+    try testing.expectEqual(@as(?[]const u8, null), mapped("/....//etc/passwd"));
+    try testing.expectEqual(@as(?[]const u8, null), mapped("/dir/..%2fetc"));
+}
+
+test "mapRequestPath: a path must be rooted" {
+    // The parser rejects these first; the guard does not rely on that.
+    try testing.expectEqual(@as(?[]const u8, null), mapped("etc/passwd"));
+    try testing.expectEqual(@as(?[]const u8, null), mapped(""));
+}
+
+test "mapRequestPath: percent-encoding is not decoded" {
+    // Safety here rests on decoding nothing. %2e%2e stays nine characters and
+    // never becomes "..", so it maps to a name that does not exist.
+    try testing.expectEqualStrings("./public/%2e%2e/etc", mapped("/%2e%2e/etc").?);
+}
+
+test "mapRequestPath: a path beyond the buffer is rejected" {
+    var long: [512]u8 = undefined;
+    long[0] = '/';
+    @memset(long[1..], 'a');
+
+    try testing.expectEqual(@as(?[]const u8, null), mapped(&long));
+}

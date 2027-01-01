@@ -104,6 +104,11 @@ It declares the type of what it serves. It does not inspect it.
 The document root is not a filesystem. It is a set of declared representations:
 a file whose type Fragile cannot name is not among them, and answers `404`.
 
+A representation is the file itself, not a link to it. The final path component
+is opened with `O_NOFOLLOW`, so a symlink in the document root is not served. An
+intermediate symlinked directory is still resolved; containing that needs
+`openat2` with `RESOLVE_BENEATH`, which this kernel layer does not expose yet.
+
 The following are in scope:
 
 - Request line parsing (method, path, protocol)
@@ -297,7 +302,7 @@ Fragile does not implement HTTP. It defines it.
 Versions are properties, not feature counts.
 
 v0.1 — the rejection is total — has landed.  
-The next landing point is v0.2 — the answer is defined.  
+So has v0.2 — the answer is defined.  
 See [ROADMAP.md](ROADMAP.md).
 
 ## License
