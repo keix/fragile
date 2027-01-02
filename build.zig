@@ -72,4 +72,16 @@ pub fn build(b: *std.Build) void {
 
     const smoke_step = b.step("smoke", "Run the wire proof");
     smoke_step.dependOn(&wire_run.step);
+
+    // The gate as one step: the unit tests, the wire proof, and a format check.
+    // CI runs `zig build gate` under the pinned compiler; it is the same gate a
+    // release is cut against, so the enforcement lives here, not in a script.
+    const fmt_check = b.addFmt(.{
+        .paths = &.{ b.path("src"), b.path("build.zig"), b.path("test") },
+        .check = true,
+    });
+    const gate_step = b.step("gate", "Run the full gate: tests, wire proof, fmt");
+    gate_step.dependOn(&run_tests.step);
+    gate_step.dependOn(&wire_run.step);
+    gate_step.dependOn(&fmt_check.step);
 }
