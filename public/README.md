@@ -7,12 +7,18 @@ Fragile defines a strict subset of HTTP/1.1.
 Ambiguity is not tolerated.
 
 This document is the specification, and the suites freeze it: `zig build test`
-defines the syntax Fragile accepts, `sh smoke.sh` defines the answer it gives,
-and the tables below are read out of the source rather than written beside it.
+defines the syntax Fragile accepts, `zig build smoke` defines the answer it
+gives, and the tables below are read out of the source rather than written
+beside it.
 
 There is no copy of this elsewhere. A specification kept somewhere the code
 cannot reach would drift from it, and a specification that has drifted is worse
 than none: it is a claim with nothing behind it.
+
+It lives in the document root Fragile serves, and Fragile will not serve it:
+`.md` is not a type the media table names, so a request for this file is
+answered `404` while it sits on disk. The specification is readable here, by a
+person; it is not a representation the server holds.
 
 ## Reference
 RFC 9112 — HTTP/1.1  

@@ -21,15 +21,17 @@ At the lowest layer, everything looks fragile. That is why nothing breaks.
 
 ## Requirements
 - Zig 0.17.1
-- Linux (epoll; Tested with Gentoo 6.12.21)
+- Linux (epoll; tested with Gentoo 6.12.21)
 
-Fragile runs with Zig alone. No additional tools are required.  
-Alternatively, a reproducible development environment is provided via Nix:
+Fragile runs with Zig alone. The tree is Zig and Nix: the server, and its proof,
+call the kernel directly, so nothing else is needed to build or test it. A
+reproducible toolchain is provided via Nix:
 ```
 nix develop
 ```
 
-This environment provides Zig in a fixed version and includes optional tools such as netcat, wrk, and jq for testing and debugging.
+This environment provides the one compiler the build is pinned to, and nothing
+else.
 
 ## Running
 ```
@@ -37,32 +39,22 @@ zig build run
 curl http://localhost:8080
 ```
 
+Fragile serves the document root it is given. `FRAGILE_ROOT` names it, defaulting
+to `./public` — which in this repository holds only the specification, a `.md`
+file the server will not serve, so out of the box every request is answered
+`404`. Point it at content and it serves that content, or nothing.
+
 ## Testing
-
-### Smoke Test
-Run a quick end-to-end test:
-
 ```
-zig build smoke
+zig build test --summary all   # the syntax: unit tests define what is accepted
+zig build smoke                # the answer: the wire proof, on a real socket
 ```
 
-This verifies that the server accepts valid requests and rejects invalid ones.
-`sh smoke.sh` runs the same suite; the build step differs only in building the
-binary itself before handing over.
-
-### Unit Tests
-Run the parser test suite:
-
-```
-zig build test --summary all
-```
-
-These tests define the accepted syntax and rejection rules.
-
-Unit tests define what is accepted. Smoke tests define the answer. Every status
-the server can serialize, and every reason the parser can return, is exercised
-on a socket — and `smoke.sh` checks that claim against the source rather than
-asserting it.
+`test/wire.zig` starts the server and drives it over a socket the same way the
+kernel does, sending the exact bytes a browser or a shell would have to escape.
+Its Coverage section reads the Status enum, the media table and the parser's
+error sets out of the source and fails if any one of them reaches the wire
+unproven — the claim is checked against the source, not asserted beside it.
 
 ## Specification
 HTTP is a contract over bytes.  
@@ -74,26 +66,16 @@ Ambiguity is not tolerated.
 The specification is this repository. There is no copy of it elsewhere that
 could disagree with the code.
 
-See [docs/SPECIFICATION.md](docs/SPECIFICATION.md) for the scope, the RFC
-references, and the vocabulary: every status, every rejection reason and every
-media type the server can put on the wire.
-
-See [docs/CONFORMANCE.md](docs/CONFORMANCE.md) for what RFC 9112 requires of a
-server and what in this repository shows that Fragile does it. Every row cites a
-proof by name, and `smoke.sh` fails if one of those names does not exist.
-
-## Architecture
-Architecture defines how bytes flow, how state evolves, and how the system executes.
-
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the data flows, the
-connection lifecycle, the source structure, and the execution, memory and
-deadline models.
+See [public/README.md](public/README.md) for the scope, the RFC references, and
+the vocabulary: every status, every rejection reason and every media type the
+server can put on the wire. See [test/README.md](test/README.md) for what RFC
+9112 requires of a server and the proof, in `test/wire.zig`, that Fragile does
+it — every row cites a test by name.
 
 ## Design
-No allocation in the HTTP core. Non-blocking I/O. Explicit state.
-
-Modules are composable.  
-They attach at defined boundaries. No module alters the core flow.
+No allocation in the HTTP core. Non-blocking I/O. Explicit state. The structure
+is in the source: each file opens with its responsibility, its guarantees, and
+its non-goals.
 
 The system exposes a single integration point:
 
@@ -101,30 +83,50 @@ The system exposes a single integration point:
 Handler(Request) → Response
 ```
 
-All extensions are implemented as handlers.
-
-A handler cannot fail. Failure is behavior, and behavior is a Response.
-
-Handlers receive capabilities, never ambient state. The document root arrives as
-a parameter to `main`, is read once, and is carried in `Context`. No request
-consults the environment.
-
-Modules are independent. Modules do not share state.  
-Allocation, if any, is explicit and local. The core flow is fixed.
+All extensions are handlers. A handler cannot fail: failure is behavior, and
+behavior is a Response. Handlers receive capabilities, never ambient state — the
+document root arrives as a parameter to `main`, is read once, and is carried in
+`Context`. No request consults the environment.
 
 The core defines structure. Handlers define behavior.
 
 Fragile does not implement HTTP. It defines it.
 
-## Roadmap
-Versions are properties, not feature counts. A release is a property that has
-been demonstrated, named as a tag so it can be pointed at.
+## Releasing
+A version is a property that becomes true and stays true, not a feature count. A
+release is a version demonstrated, named as a **tag** so it can be pointed at;
+the tag message is the property and nothing else. Cut so far:
 
-v0.1 — the rejection is total — has landed. So has v0.2 — the answer is defined,
-and v0.3 — the message ends where it ends.  
-The mainline is `master`, cut where the last known deviation from RFC 9112
-closed.  
-See [ROADMAP.md](ROADMAP.md).
+```
+v0.1.0   The rejection is total.
+v0.2.0   The answer is defined.
+v0.3.0   The message ends where it ends.
+```
+
+`v0.4.0` — the bound is reached — is the next tag; `1.0` is the release after
+it, asserting that the scope is closed and every declared bound has been reached.
+
+A release may be cut only when, at that commit:
+
+- `zig build test --summary all` passes, with nothing skipped
+- `zig build smoke` passes, Coverage section included
+- `zig fmt --check src/ build.zig test/` is clean
+- the compiler in this file is the one `flake.lock` pins
+- the vocabulary in `public/README.md` matches the switches it is read from
+- every requirement in `test/README.md` still cites a test that exists
+
+None of this is work done at release time. If the gate fails, the version had
+not landed.
+
+## Invariants
+Every version preserves these. A change that breaks one is a different project.
+
+- No libc. The boundary is the kernel.
+- No allocation per connection or per request. The bound is declared at startup.
+- Workers share no state. No locks.
+- The handler boundary is `Handler(Request) → Response`, and it is pure.
+- Parsing is a pure function over bytes. No I/O, no ambiguity resolution.
+- Nothing is implicit. If the structure is not defined, it is rejected.
 
 ## License
 Copyright KEI SAWAMURA 2026.  
