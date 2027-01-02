@@ -148,25 +148,11 @@ test "allowed_methods: every listed method has a handler, and no other does" {
     }
 }
 
-test "dispatch: a method with no handler is answered 405 with Allow" {
-    var ctx = Context{};
-    var scratch: [64]u8 = undefined;
-
-    const res = dispatch(&ctx, .{
-        .method = .POST,
-        .path = "/",
-        .protocol = .http11,
-        .host = "x",
-        .content_length = null,
-        .body = "",
-        .headers = "",
-        .chunked = false,
-        .message_len = 0,
-    }, &scratch);
-
-    try testing.expectEqual(Status.method_not_allowed, res.status);
-    try testing.expectEqualStrings("GET, HEAD", res.allow.?);
-}
+// The positive case -- a method with no handler, on a resource that *is* there,
+// answered 405 with Allow -- needs a served resource to exist, so it is proven
+// on the wire, where the suite controls the document root: see wire checks
+// `405 carries Allow` and `405 only where a resource is`. The complement, below,
+// needs only a resource that is absent, which no filesystem can fail to provide.
 
 fn request(method: Method, path: []const u8) Request {
     return .{

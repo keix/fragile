@@ -337,7 +337,7 @@ test "serializeHeader: the header fits the buffer it is given" {
 }
 
 test "serializeHeader: no field is written that the specification does not list" {
-    // docs/SPECIFICATION.md names five response fields. This is the other half
+    // public/README.md names five response fields. This is the other half
     // of that claim: the serializer writes the status line and those, and a
     // field appearing here that is not there would be undocumented behaviour.
     var buf: [256]u8 = undefined;

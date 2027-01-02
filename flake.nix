@@ -14,11 +14,10 @@
     pkgs = import nixpkgs { inherit system; };
   in {
     devShells.${system}.default = pkgs.mkShell {
+      # One compiler, nothing else. The server and its proof call the kernel
+      # directly, so the suites need no nc, curl, wrk or jq.
       buildInputs = [
         pkgs.zig_0_17   # Zig 0.17.x fixed
-        pkgs.wrk        # load testing
-        pkgs.netcat     # raw TCP (nc)
-        pkgs.jq         # JSON / log processing
       ];
     };
   };
