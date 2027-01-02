@@ -13,7 +13,7 @@
   --rule: #d4d4d4;
   --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
 
-  --col: 64rem;
+  --col: 72rem;
 }
 
 * { box-sizing: border-box; }
@@ -132,8 +132,8 @@ p:last-child { margin-bottom: 0; }
 
 .response {
   display: grid;
-  grid-template-columns: 13rem 1fr auto;
-  gap: 0 1.5rem;
+  grid-template-columns: 8rem minmax(0, 1fr) auto;
+  gap: 0 1.25rem;
   align-items: baseline;
   padding: 0.7rem 0;
   border-bottom: 1px solid var(--rule);
