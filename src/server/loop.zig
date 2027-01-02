@@ -16,15 +16,15 @@
 
 const std = @import("std");
 
-const epoll = @import("../net/sys/epoll.zig");
+const epoll = @import("../sys/epoll.zig");
 const Epoll = epoll.Epoll;
 const Event = epoll.Event;
 const EPOLL = epoll.EPOLL;
 
 const Listener = @import("../net/listener.zig").Listener;
-const sys_fd = @import("../net/sys/fd.zig");
-const sys_mem = @import("../net/sys/mem.zig");
-const sys_time = @import("../net/sys/time.zig");
+const sys_fd = @import("../sys/fd.zig");
+const sys_mem = @import("../sys/mem.zig");
+const sys_time = @import("../sys/time.zig");
 
 const Connection = @import("connection.zig").Connection;
 const response_writer = @import("response_writer.zig");
