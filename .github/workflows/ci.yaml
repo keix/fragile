@@ -1,0 +1,19 @@
+name: gate
+
+# The gate, continuously. `zig build gate` is the same step a release is cut
+# against -- the unit tests, the wire proof on a socket, and a format check --
+# run here under the one compiler flake.lock pins, so the check and the build
+# agree on what "it passes" means. The logic is in build.zig and flake.nix; this
+# file only triggers it.
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: DeterminateSystems/nix-installer-action@main
+      - run: nix develop --command zig build gate

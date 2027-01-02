@@ -1,0 +1,3 @@
+# The CI trigger is glue, not source. Keep it out of the language stats so the
+# tree reads as what it is: Zig and Nix.
+.github/** linguist-detectable=false
