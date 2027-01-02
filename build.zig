@@ -34,15 +34,11 @@ pub fn build(b: *std.Build) void {
     const test_step = b.step("test", "Run tests");
     test_step.dependOn(&run_tests.step);
 
-    // Smoke tests. The suite starts a server and drives it over a socket, so
-    // the step hands over to it rather than rebuilding that work in Zig: a
-    // proof about bytes on a socket stays where it can see one.
-    //
-    // The binary is built here, at the optimize mode the suite has always run
-    // against, and the script is told not to build one of its own. A zig build
-    // nested inside a zig build blocks forever on the cache lock this one
-    // already holds.
-    const smoke_exe = b.addExecutable(.{
+    // Smoke tests: the wire proof. It starts a server and drives it over a real
+    // socket, so it is a program that hands over to the kernel, not a unit test.
+    // The server is built at ReleaseFast, the mode the proof has always run
+    // against; the harness spawns that binary and connects to it.
+    const smoke_server = b.addExecutable(.{
         .name = "fragile",
         .root_module = b.createModule(.{
             .root_source_file = b.path("src/main.zig"),
@@ -51,12 +47,29 @@ pub fn build(b: *std.Build) void {
         }),
     });
 
-    const smoke_cmd = b.addSystemCommand(&.{ "sh", "smoke.sh" });
-    smoke_cmd.setCwd(b.path("."));
-    smoke_cmd.setEnvironmentVariable("FRAGILE_NO_BUILD", "1");
-    smoke_cmd.has_side_effects = true;
-    smoke_cmd.step.dependOn(&b.addInstallArtifact(smoke_exe, .{}).step);
+    const wire = b.addExecutable(.{
+        .name = "wire",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("test/wire.zig"),
+            .target = target,
+            .optimize = optimize,
+        }),
+    });
+    // The harness reads the source of truth for Coverage -- the Status enum,
+    // the media table, the parser's error sets -- through one re-export module,
+    // because a test file cannot @import up into src/ and a file may belong to
+    // only one module.
+    wire.root_module.addImport("fragile", b.createModule(.{
+        .root_source_file = b.path("src/http/proof.zig"),
+        .target = target,
+        .optimize = optimize,
+    }));
 
-    const smoke_step = b.step("smoke", "Run smoke tests");
-    smoke_step.dependOn(&smoke_cmd.step);
+    const wire_run = b.addRunArtifact(wire);
+    wire_run.setCwd(b.path("."));
+    wire_run.has_side_effects = true;
+    wire_run.step.dependOn(&b.addInstallArtifact(smoke_server, .{}).step);
+
+    const smoke_step = b.step("smoke", "Run the wire proof");
+    smoke_step.dependOn(&wire_run.step);
 }
