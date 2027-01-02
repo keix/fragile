@@ -2,51 +2,65 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>FRAGILE</title>
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
 
+<main>
+
 <header>
-  <div class="lockup">
-    <h1>FRAGILE</h1>
-    <p class="tagline">It defines HTTP<br>at the kernel boundary.</p>
-  </div>
-  <p class="brag">
+  <p class="eyebrow">FRAGILE / HTTP/1.1</p>
+  <h1>FRAGILE<span class="dot">.</span></h1>
+  <p class="tagline">It defines HTTP at the kernel boundary.</p>
+  <p class="lead">
     You are reading this from a server that has not allocated memory since it
     started, does not link libc, and has no heap to leak. The bytes reached you
     through <code>writev</code>. Nothing in between was guessed.
   </p>
 </header>
 
-<main>
+<section>
+  <h2>Properties</h2>
+  <ul class="plain">
+    <li>No libc.</li>
+    <li>No allocation per request.</li>
+    <li>No ambiguity resolution.</li>
+    <li>Bounded resources.</li>
+  </ul>
+</section>
 
-<section class="numbers">
-  <dl>
+<section>
+  <h2>Numbers</h2>
+  <dl class="stats">
     <div><dt>0</dt><dd>allocations per request</dd></div>
     <div><dt>0</dt><dd>lines of libc</dd></div>
-    <div><dt>3,081</dt><dd>lines of Zig</dd></div>
-    <div><dt>226</dt><dd>unit tests</dd></div>
+    <div><dt>3,048</dt><dd>lines of Zig</dd></div>
+    <div><dt>225</dt><dd>unit tests</dd></div>
     <div><dt>136</dt><dd>checks on a socket</dd></div>
     <div><dt>15</dt><dd>RFC deviations found and closed</dd></div>
   </dl>
 </section>
 
 <section>
-  <h2>Go on. Make it guess.</h2>
+  <h2>Live responses</h2>
   <p>
-    Every other server on your machine will try to help you. This one will tell
-    you exactly what you did and then hang up. The requests below were sent from
-    your browser to this server a moment ago. These are its real answers.
+    Go on. Make it guess. Every other server on your machine will try to help
+    you; this one tells you exactly what you did and then hangs up. The requests
+    below were sent from your browser to this server a moment ago. These are its
+    real answers.
   </p>
-
-  <div id="probes" class="probes">
-    <p class="dim">asking…</p>
+  <div id="responses" class="responses">
+    <p class="pending">asking the server…</p>
   </div>
-
   <p class="note">
-    None of that is a fixture. Reload and it happens again.
+    None of that is a fixture — reload and it happens again. A browser builds its
+    own request line and cannot malform it, so the requests that must be wrong on
+    the wire are left to <code>nc</code> and <code>smoke.sh</code>, where the
+    bytes arrive as written.
   </p>
 </section>
 
@@ -58,7 +72,6 @@
     reason, and the name is checked at compile time against every status it can
     serialize — a reason with no status will not build.
   </p>
-
   <pre><code>printf 'GET / HTTP/1.0\r\nHost: x\r\n\r\n'                 | nc 127.0.0.1 8080   <span class="c">505, the version is refused</span>
 printf 'GET / HTTP/1.11\r\nHost: x\r\n\r\n'                | nc 127.0.0.1 8080   <span class="c">400, that is not a version</span>
 printf 'get / HTTP/1.1\r\nHost: x\r\n\r\n'                 | nc 127.0.0.1 8080   <span class="c">501, methods are case-sensitive</span>
@@ -66,21 +79,20 @@ printf 'GET / HTTP/1.1\r\nHost: a b\r\n\r\n'               | nc 127.0.0.1 8080  
 printf 'GET / HTTP/1.1\r\n\r\n'                            | nc 127.0.0.1 8080   <span class="c">400, a 1.1 request carries a Host</span>
 printf 'GET / HTTP/1.1\r\nHost: x\r\nX-A: a\r\n b\r\n\r\n' | nc 127.0.0.1 8080   <span class="c">400, obsolete line folding</span>
 printf 'GET / HTTP/1.1\r\n'                                | nc 127.0.0.1 8080   <span class="c">408, five seconds later</span></code></pre>
-
   <p class="note">
     That last one is the interesting one. It waits, then answers. It does not
-    hang up on you in silence — there is no such thing here as a request that
-    got no reply.
+    hang up on you in silence — there is no such thing here as a request that got
+    no reply.
   </p>
 </section>
 
 <section>
-  <h2>It told you what this is</h2>
+  <h2>What it declares</h2>
   <p>
     Your browser did not sniff a single byte of this page. It was told. Here are
     the headers this server just sent for the document you are looking at:
   </p>
-  <pre id="headers"><code class="dim">asking…</code></pre>
+  <pre id="headers"><code class="dim">asking the server…</code></pre>
   <p class="note">
     A file whose type it cannot name is not served at all. Not
     <code>application/octet-stream</code>, not a guess —
@@ -91,14 +103,14 @@ printf 'GET / HTTP/1.1\r\n'                                | nc 127.0.0.1 8080  
 </section>
 
 <section>
-  <h2>The part nobody writes down</h2>
+  <h2>The bound</h2>
   <p>
-    The bound was decided before the first connection arrived and has not moved
-    since. Nothing here truncates to fit: a request past the buffer is answered
+    It was decided before the first connection arrived and has not moved since.
+    Nothing here truncates to fit: a request past the buffer is answered
     <code>414</code>, <code>431</code> or <code>413</code>, and a body past the
     scratch leaves by <code>sendfile</code> without entering the process at all.
   </p>
-  <dl class="bounds">
+  <dl class="stats">
     <div><dt>4 KiB</dt><dd>request buffer</dd></div>
     <div><dt>8 KiB</dt><dd>response scratch</dd></div>
     <div><dt>2,048</dt><dd>connections per worker, mapped once</dd></div>
@@ -107,17 +119,24 @@ printf 'GET / HTTP/1.1\r\n'                                | nc 127.0.0.1 8080  
   </dl>
 </section>
 
-</main>
+<section>
+  <h2>References</h2>
+  <p class="refs">
+    <a href="https://github.com/keix/fragile">Source</a> /
+    <a href="https://github.com/keix/fragile/blob/master/docs/SPECIFICATION.md">Specification</a> /
+    <a href="https://github.com/keix/fragile/blob/master/docs/CONFORMANCE.md">Conformance</a>
+  </p>
+</section>
 
 <footer>
-  <p>
-    <a href="https://github.com/keix/fragile">github.com/keix/fragile</a>
-  </p>
-  <p class="dim">
+  <p class="precision">
     What appears fragile is precision. At the lowest layer, everything looks
     fragile. That is why nothing breaks.
   </p>
+  <p class="creed">This page is not a promise.<br>It is a response.</p>
 </footer>
+
+</main>
 
 <script src="/demo.js"></script>
 </body>
