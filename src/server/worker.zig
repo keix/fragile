@@ -4,7 +4,8 @@
 // guarantees:
 //   - no shared state between workers
 //   - no locks
-//   - kernel distributes connections via SO_REUSEPORT
+//   - each worker binds its own SO_REUSEPORT socket, so the kernel hashes
+//     connections across them rather than waking all to race on one queue
 //
 // non-goals:
 //   - no IPC
@@ -17,16 +18,16 @@ const Loop = @import("loop.zig").Loop;
 const handler = @import("../http/handler.zig");
 
 pub const Worker = struct {
-    listener: *Listener,
+    port: u16,
     handler: handler.Handler,
     ctx: handler.Context,
     num_workers: usize,
     children: [16]process.pid_t,
     child_count: usize,
 
-    pub fn init(listener: *Listener, h: handler.Handler, ctx: handler.Context, num_workers: usize) Worker {
+    pub fn init(port: u16, h: handler.Handler, ctx: handler.Context, num_workers: usize) Worker {
         return .{
-            .listener = listener,
+            .port = port,
             .handler = h,
             .ctx = ctx,
             .num_workers = @min(num_workers, 16),
@@ -60,7 +61,17 @@ pub const Worker = struct {
     }
 
     fn runWorker(self: *Worker) noreturn {
-        var loop = Loop.init(self.listener, self.handler, self.ctx) catch {
+        // The socket is bound here, after the fork, so each worker owns its
+        // own. SO_REUSEPORT lets them share the port; the kernel then hashes
+        // arriving connections across the sockets. The parent binds nothing:
+        // a connection hashed to a socket no loop is accepting on would wait
+        // unanswered.
+        var listener = Listener.init(self.port) catch {
+            std.process.exit(1);
+        };
+        defer listener.deinit();
+
+        var loop = Loop.init(&listener, self.handler, self.ctx) catch {
             std.process.exit(1);
         };
         defer loop.deinit();

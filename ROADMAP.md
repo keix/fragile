@@ -730,17 +730,125 @@ points at the newest one, and the gate passed at each tagged commit.
 - The unmeasured bound, which is v0.4
 - A release branch, and a PATCH number: neither has a tenant yet
 
-## After v0.3
+## v0.4 — The bound is reached — landed
 
-**The bound has never been measured.** `MAX_CONNECTIONS` is 2048 and no run has
-ever filled it. `findConnection` scans the table for every event, comparing each
-slot's descriptor, when the descriptor is already an index. A declared bound that
-has not been reached is a claim, not a property — and `wrk` has been in the flake
-since the beginning without a single recorded number.
+> Every slot the server declares can be held at once, and holding them all
+> changes none of its answers.
 
-A draining connection holds its slot until the deadline, up to
-`IDLE_TIMEOUT_MS + SWEEP_INTERVAL_MS`. Whether a flood of oversized requests can
-hold the table that way is a question for the same measurement.
+v0.1 made the rejection total, v0.2 the answer defined, v0.3 the framing. Each
+was a claim about correctness. v0.4 is the first claim about scale, and Scope
+being closed since v0.3 means scale is the only thing left between here and 1.0.
+
+`MAX_CONNECTIONS` was 2048 per worker, and no run had ever filled it. `wrk` had
+been in the flake since the beginning without a single recorded number. A
+declared bound that has not been reached is a claim, not a property — the same
+distinction the numbering section draws for 1.0 itself.
+
+So it was reached, and three things that only show at the bound were answered in
+the reaching. None is a feature; each is the bound made true where it was only
+asserted.
+
+### Steps
+
+Each step is independently landable, in order.
+
+#### 0. Reach the bound and record it — landed
+
+Four workers, 2048 slots each, filled exactly: `wrk -t4 -c8192` holds 8192
+connections, 2048 to a worker. The 8193rd is accepted and closed, not dropped in
+silence — the table's edge answers like every other edge here. The number exists
+now, on a socket, where before there was only the constant.
+
+**Done when:** a run holds `MAX_CONNECTIONS` on every worker at once, and the
+connection past the last is answered rather than hung.
+
+#### 1. Index the per-event lookup — landed
+
+`findConnection` scanned the whole table for every event, comparing each slot's
+descriptor, when the descriptor is already a small integer the kernel hands
+back. At an empty table the scan is short and invisible; at a full one it is up
+to 2048 comparisons per event, 2048 events per wakeup. A map from descriptor to
+slot replaces the scan with a load.
+
+A/B at a full table (`wrk -t4 -c8192`, ReleaseFast, the port checked empty
+before each run):
+
+```
+            throughput     latency
+scan        ~365k req/s    ~22.0ms
+indexed     ~470k req/s    ~13.9ms
+```
+
++28% and a third off the latency, and only at the full table: at a low one the
+two are within noise. The cost was the scan, and it was the scan the bound
+exposed.
+
+**Done when:** an event finds its connection by indexing, and the full table no
+longer costs what the empty one does not.
+
+#### 2. Distribute the bound across workers — landed
+
+`worker.zig` promised the kernel distributed connections by `SO_REUSEPORT`. It
+did not: one socket was bound before the fork and the workers inherited it, so
+`SO_REUSEPORT` had a single socket to work with and there was nothing to spread
+across. Each worker now binds its own after the fork. The parent binds none: a
+connection hashed to a socket no loop accepts on would wait unanswered.
+
+Four workers, 4096 held connections, per-worker counts:
+
+```
+shared socket   872 .. 1158   (one carries a fifth more)
+per worker     1002 .. 1053   (within five percent)
+```
+
+The aggregate bound of 8192 is four separate 2048s. If arrivals skew, the
+busiest worker refuses while the others have room, and the 8192 is nominal. Even
+arrival is what makes it real.
+
+**Done when:** each worker binds its own listener, and connections land evenly
+enough that no worker's table fills while another's has room.
+
+#### 3. Bound the drain in time, not just in bytes — landed
+
+A draining connection — answered, now reading the peer's leftover bytes so the
+close does not RST the reply — was held by the same 5s idle deadline as a client
+still trying to send, and that deadline reset on every byte drained. A peer could
+trickle one byte at a time and hold a slot until the 64 KiB cap. A draining
+connection gets `DRAIN_TIMEOUT_MS` instead, and its clock is not touched by the
+bytes it discards, so the deadline runs from when draining began.
+
+6000 oversized-then-silent connections, opened at once and left silent — the one
+case the deadline governs:
+
+```
+before   held ~6000, reclaimed at ~5s
+after    held ~3000 at peak, reclaimed at ~1s
+```
+
+Half the slots at the peak, reaped about as fast as they arrive, and cleared five
+times sooner. This does not make the table immune to a flood that reconnects at
+full rate — a bounded table accepting one connection per slot never is, and the
+claim is the narrower true one: a drained connection is held only as long as
+draining can legitimately need, and no trickle can stretch it.
+
+**Done when:** a draining connection is reaped on a fixed short deadline, and no
+sequence of bytes from the peer extends it.
+
+### Not in v0.4
+
+- Per-source connection limits. A flood that reconnects at full rate still fills
+  the table; bounding it per source needs state the workers deliberately do not
+  share, and is a decision for when it has a tenant, not before.
+- A timer wheel for the sweep. The sweep is still linear over the table, and at
+  this scale still costs nothing. Measurement has not asked for one.
+- The body, and the release — both below.
+
+## After v0.4
+
+**The release.** v0.3 step 5 cuts the first tags, and has not run: `v0.1.0`,
+`v0.2.0` and `v0.3.0` are named in this document and point at nothing in git. The
+gate is unchanged, and now has one more property to check before it — v0.4's,
+reached above. Nothing is tagged until it does.
 
 **Then the body.** The parser already produces `Request.body` and
 `Request.content_length`, and no handler consumes them. That stays correct until
