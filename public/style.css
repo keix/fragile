@@ -53,19 +53,15 @@ header { padding: 5rem 0 3rem; }
   color: var(--dim);
 }
 
-/* The name is set in white and lifted off the page by its shadow alone --
-   the one thing here that is not flat. The period is the single hue. */
+/* The name in grey and bold -- heavier than anything around it, but flat like
+   the rest of the page. The period is the one hue. */
 h1 {
   margin: 0;
-  color: #ffffff;
+  color: var(--text);
   font-size: clamp(2.75rem, 9vw, 3.75rem);
   font-weight: 700;
   letter-spacing: -0.02em;
   line-height: 1;
-  text-shadow:
-    0 1px 0 rgba(0, 0, 0, 0.22),
-    0 2px 2px rgba(0, 0, 0, 0.26),
-    0 5px 14px rgba(0, 0, 0, 0.16);
 }
 
 h1 .dot { color: var(--accent); }
