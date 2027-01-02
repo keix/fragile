@@ -1,11 +1,17 @@
-// The wire proof: every rejection reason, every status and every media type is
-// demonstrated here, on a socket, against a server this harness starts. Unit
-// tests (in src/) define the accepted syntax; these define the answer.
+// responsibility:
+//   proves on a socket every answer the server gives -- each status, each
+//   rejection reason, each media type -- against a server it starts
 //
-// Where smoke.sh drove nc and curl, this drives the kernel directly, the same
-// way the server does -- the exact bytes, a bare LF or a NUL written as written,
-// with no shell in between. The Coverage section at the end checks, against the
-// source, that no status, reason or media type reaches the wire unproven.
+// guarantees:
+//   - drives the kernel directly, as the server does: bytes are sent as
+//     written, a bare LF or a NUL with no shell to escape them
+//   - Coverage reads the Status enum, the media table and the parser's error
+//     sets from the source, and fails if one reaches the wire unproven
+//   - the server runs in its own process group, reaped on exit
+//
+// non-goals:
+//   - no unit assertions: src/ defines the syntax, this defines the answer
+//   - no shell, no nc, no curl
 
 const std = @import("std");
 const linux = std.os.linux;
