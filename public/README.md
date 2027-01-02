@@ -124,9 +124,9 @@ specification recognizes, for which this server has no handler, answers `405`.
 when a request becomes `414`, `431` or `413`; the idle deadline decides when
 silence becomes `408`; the keep-alive limit decides when a connection is told to
 close. That these bounds exist and are answered rather than hidden is the
-specification. The values are in
-[ARCHITECTURE.md](ARCHITECTURE.md) -- another implementation would choose
-different ones and still conform.
+specification. The values are constants at the top of `src/server/loop.zig` and
+`src/server/connection.zig` -- another implementation would choose different
+ones and still conform.
 
 ## Vocabulary
 
