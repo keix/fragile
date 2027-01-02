@@ -42,7 +42,22 @@ curl http://localhost:8080
 Fragile serves the document root it is given. `FRAGILE_ROOT` names it, defaulting
 to `./public` — which in this repository holds only the specification, a `.md`
 file the server will not serve, so out of the box every request is answered
-`404`. Point it at content and it serves that content, or nothing.
+`404`. Give it something it can name:
+
+```
+echo '<!doctype html>Hello, Fragile.' > public/index.html
+curl -i http://localhost:8080
+
+HTTP/1.1 200 OK
+Content-Length: 31
+Date: Sat, 02 Jan 2027 08:13:58 GMT
+Content-Type: text/html; charset=utf-8
+
+<!doctype html>Hello, Fragile.
+```
+
+It declares the type; it does not guess it. Point it at content and it serves
+that content, or nothing.
 
 ## Testing
 ```
