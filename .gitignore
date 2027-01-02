@@ -1,2 +1,7 @@
 .zig-cache/
 zig-out/
+
+# Served content is the user's, not the repository's: the one file here is the
+# specification. Anything else dropped into the root stays out of the tree.
+public/*
+!public/README.md
