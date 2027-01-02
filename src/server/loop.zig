@@ -56,9 +56,17 @@ const FD_CEILING = MAX_CONNECTIONS + 256;
 /// released. A connection that is silent this long is not making progress.
 const IDLE_TIMEOUT_MS = 5000;
 
+/// How long a connection may drain. A draining connection has already been
+/// answered: it is only reading the peer's leftover bytes so the close does not
+/// RST the reply. A peer that received the answer closes its side at once, well
+/// inside this; only one that stalls or trickles reaches it, and it has nothing
+/// left to be owed. Far shorter than IDLE_TIMEOUT_MS so a flood of answered-
+/// then-silent connections cannot hold the table for the full idle budget.
+const DRAIN_TIMEOUT_MS = 1000;
+
 /// How often the table is swept. Also the epoll timeout, so the loop wakes at
 /// least this often even with no traffic. A connection therefore lives at most
-/// IDLE_TIMEOUT_MS + SWEEP_INTERVAL_MS past its last event.
+/// its deadline plus SWEEP_INTERVAL_MS past its last event.
 const SWEEP_INTERVAL_MS = 1000;
 
 /// Upper bound on bytes read and discarded while draining. A peer that keeps
@@ -84,6 +92,14 @@ const Expiry = enum {
 fn expiryOf(conn: *const Connection) Expiry {
     if (conn.state == .reading and conn.received()) return .answer;
     return .release;
+}
+
+/// How long this connection may sit idle before the sweep acts on it.
+///
+/// A draining connection has had its answer and owes nothing more; it gets a
+/// short window, not the full budget a reading client needs to send a request.
+fn deadlineOf(conn: *const Connection) u64 {
+    return if (conn.state == .draining) DRAIN_TIMEOUT_MS else IDLE_TIMEOUT_MS;
 }
 
 /// Whether a connection may carry another request.
@@ -206,7 +222,11 @@ pub const Loop = struct {
 
     fn handle(self: *Loop, fd: i32, now: u64) void {
         const conn = self.findConnection(fd) orelse return;
-        conn.touch(now);
+
+        // A draining connection's clock is not reset by the bytes it discards.
+        // Its deadline runs from when it began draining, so a peer that trickles
+        // cannot keep the slot alive one drained byte at a time.
+        if (conn.state != .draining) conn.touch(now);
 
         switch (conn.state) {
             .reading => self.handleRead(conn),
@@ -222,7 +242,7 @@ pub const Loop = struct {
     fn sweep(self: *Loop, now: u64) void {
         for (self.connections) |*slot| {
             const conn = if (slot.*) |*c| c else continue;
-            if (conn.idleFor(now) < IDLE_TIMEOUT_MS) continue;
+            if (conn.idleFor(now) < deadlineOf(conn)) continue;
 
             switch (expiryOf(conn)) {
                 .answer => self.reject(conn, .request_timeout),
@@ -498,6 +518,19 @@ test "expiryOf: a connection that asked nothing is owed nothing" {
     conn.read_pos = 0;
 
     try testing.expectEqual(Expiry.release, expiryOf(&conn));
+}
+
+test "deadlineOf: draining is held briefly, everything else gets the idle budget" {
+    var conn = Connection.init(0, 0);
+
+    conn.state = .draining;
+    try testing.expectEqual(DRAIN_TIMEOUT_MS, deadlineOf(&conn));
+    try testing.expect(DRAIN_TIMEOUT_MS < IDLE_TIMEOUT_MS);
+
+    for ([_]State{ .reading, .writing, .sending_file }) |state| {
+        conn.state = state;
+        try testing.expectEqual(IDLE_TIMEOUT_MS, deadlineOf(&conn));
+    }
 }
 
 test "expiryOf: a stalled write is released, not answered" {
