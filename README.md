@@ -116,10 +116,11 @@ the tag message is the property and nothing else. Cut so far:
 v0.1.0   The rejection is total.
 v0.2.0   The answer is defined.
 v0.3.0   The message ends where it ends.
+v0.4.0   The bound is reached.
 ```
 
-`v0.4.0` — the bound is reached — is the next tag; `1.0` is the release after
-it, asserting that the scope is closed and every declared bound has been reached.
+`1.0` is the next landing: the release that asserts the scope is closed and
+every declared bound has been reached — both of which now hold.
 
 A release may be cut only when, at that commit:
 
