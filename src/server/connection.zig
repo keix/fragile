@@ -12,7 +12,7 @@
 
 const std = @import("std");
 const posix = std.posix;
-const sys_fd = @import("../net/sys/fd.zig");
+const sys_fd = @import("../sys/fd.zig");
 
 pub const State = enum {
     reading,

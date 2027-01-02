@@ -9,8 +9,8 @@
 //   - does not manage connection lifecycle
 
 const std = @import("std");
-const sys = @import("sys/socket.zig");
-const fd = @import("sys/fd.zig");
+const sys = @import("../sys/socket.zig");
+const fd = @import("../sys/fd.zig");
 
 pub const Listener = struct {
     fd: std.posix.fd_t,

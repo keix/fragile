@@ -18,7 +18,7 @@ const response = @import("../response.zig");
 const Response = response.Response;
 const Context = @import("../handler.zig").Context;
 const media = @import("../media.zig");
-const fd = @import("../../net/sys/fd.zig");
+const fd = @import("../../sys/fd.zig");
 
 /// Handle GET request.
 /// `scratch` is connection-owned buffer for small response bodies.

@@ -90,7 +90,18 @@ it — every row cites a test by name.
 ## Design
 No allocation in the HTTP core. Non-blocking I/O. Explicit state. The structure
 is in the source: each file opens with its responsibility, its guarantees, and
-its non-goals.
+its non-goals. The layers, bottom up:
+
+```
+src/
+  sys/       the kernel, wrapped: sockets, epoll, fds, memory, the clock, fork
+  net/       a listening socket, composed from sys
+  http/      a pure function over bytes: parse, reject, serialize -- no I/O
+  server/    the event loop: accepts, drives connections, answers in bounded time
+  main.zig   wiring: the environment is read once and handed down as capability
+test/
+  wire.zig   the proof, on a socket
+```
 
 The system exposes a single integration point:
 

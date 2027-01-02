@@ -12,7 +12,7 @@
 //   - no coordination
 
 const std = @import("std");
-const process = @import("../net/sys/process.zig");
+const process = @import("../sys/process.zig");
 const Listener = @import("../net/listener.zig").Listener;
 const Loop = @import("loop.zig").Loop;
 const handler = @import("../http/handler.zig");

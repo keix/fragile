@@ -79,8 +79,8 @@ const linux = std.os.linux;
 const testing = std.testing;
 
 const State = @import("connection.zig").State;
-const errno = @import("../net/sys/errno.zig");
-const sys_fd = @import("../net/sys/fd.zig");
+const errno = @import("../sys/errno.zig");
+const sys_fd = @import("../sys/fd.zig");
 
 /// A connected pair of non-blocking sockets: [ours, theirs].
 fn socketPair() ![2]linux.fd_t {
