@@ -1,17 +1,19 @@
 /* Served as text/css; charset=utf-8. Declared, not sniffed. */
 
+/* A specification reads in one column of fixed-width type, black on white,
+   with rules for structure and no other decoration. This page is that, and
+   nothing it shows about the server is dressed up past what the server said. */
+
 :root {
   --bg: #ffffff;
-  --panel: #f7f7f8;
-  --fg: #51515a;
-  --dim: #97979f;
-  --rule: #e7e7ea;
-  --pink: #d9356b;
-  --ok: #2f8f55;
-  --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
-  --sans: ui-sans-serif, system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --fg: #111111;   /* ink: headings, figures, code, links, the closing line */
+  --text: #4d4d4d; /* body prose, which carries no emphasis of its own */
+  --dim: #7a7a7a;  /* captions: the eyebrow, notes, column labels */
+  --accent: #7c3aed; /* the single hue on the page: the period after the name */
+  --rule: #d4d4d4;
+  --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
 
-  --wide: 72rem;   /* everything: prose included */
+  --col: 64rem;
 }
 
 * { box-sizing: border-box; }
@@ -20,204 +22,178 @@ html { background: var(--bg); color-scheme: light; }
 
 body {
   margin: 0;
-  padding: 0 2.5rem 6rem;
-  color: var(--fg);
-  font: 16px/1.6 var(--sans);
+  padding: 0 1.5rem 6rem;
+  color: var(--text);
+  font: 15px/1.7 var(--mono);
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
 
-header, main, footer { max-width: var(--wide); margin: 0 auto; }
+main { max-width: var(--col); margin: 0 auto; }
 
-/* ---- the lockup ---------------------------------------------------- */
-/* The wordmark sits against the boundary: bytes on one side, what got through
-   on the other. The pink rule is the whole of it. */
-
-header { padding: 5rem 0 4rem; }
-
-.lockup {
-  display: flex;
-  align-items: center;
-  gap: clamp(1.25rem, 3vw, 2.5rem);
-  border-left: 3px solid var(--pink);
-  padding-left: clamp(1.25rem, 3vw, 2.5rem);
+a {
+  color: var(--fg);
+  text-decoration-line: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
 }
 
+a:hover { color: var(--dim); }
+
+code { font-family: var(--mono); }
+
+/* ---- header -------------------------------------------------------- */
+
+header { padding: 5rem 0 3rem; }
+
+.eyebrow {
+  margin: 0 0 1.75rem;
+  font-size: 0.72rem;
+  letter-spacing: 0.22em;
+  color: var(--dim);
+}
+
+/* The name is set in white and lifted off the page by its shadow alone --
+   the one thing here that is not flat. The period is the single hue. */
 h1 {
   margin: 0;
-  font-family: var(--sans);
-  font-size: clamp(2.5rem, 6vw, 4.25rem);
-  font-weight: 800;
-  line-height: 0.9;
-  letter-spacing: -0.045em;
-  color: #3a3a42;
-}
-
-.tagline {
-  margin: 0;
-  max-width: none;
-  color: var(--dim);
-  font-size: clamp(0.95rem, 1.6vw, 1.2rem);
-  font-weight: 500;
-  line-height: 1.3;
-  letter-spacing: -0.01em;
-  border-left: 1px solid var(--rule);
-  padding-left: clamp(1.25rem, 3vw, 2.5rem);
-}
-
-.brag {
-  margin: 2.5rem 0 0;
-  color: var(--dim);
-  font-size: 1.05rem;
-}
-
-/* ---- numbers ------------------------------------------------------- */
-
-.numbers {
-  border-top: 1px solid var(--rule);
-  border-bottom: 1px solid var(--rule);
-  padding: 2.25rem 0;
-  margin: 0;
-}
-
-.numbers dl {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
-  gap: 2rem 1.5rem;
-  margin: 0;
-}
-
-.numbers dt {
-  font-family: var(--mono);
-  font-size: clamp(1.75rem, 3vw, 2.5rem);
+  color: #ffffff;
+  font-size: clamp(2.75rem, 9vw, 3.75rem);
   font-weight: 700;
+  letter-spacing: -0.02em;
   line-height: 1;
-  letter-spacing: -0.045em;
+  text-shadow:
+    0 1px 0 rgba(0, 0, 0, 0.22),
+    0 2px 2px rgba(0, 0, 0, 0.26),
+    0 5px 14px rgba(0, 0, 0, 0.16);
 }
 
-.numbers dd {
-  margin: 0.5rem 0 0;
-  color: var(--dim);
-  font-size: 0.82rem;
-  line-height: 1.4;
-}
+h1 .dot { color: var(--accent); }
+
+.tagline { margin: 1.25rem 0 0; font-size: 1.05rem; color: var(--fg); }
+
+.lead { margin: 2rem 0 0; }
 
 /* ---- sections ------------------------------------------------------ */
 
-section { margin: 5rem 0; }
+section { margin: 3.5rem 0; }
 
 h2 {
-  margin: 0 0 1.1rem;
-  color: #3a3a42;
-  font-size: clamp(1.5rem, 3.5vw, 2.25rem);
+  margin: 0 0 1.5rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--rule);
+  font-size: 1.1rem;
   font-weight: 700;
-  letter-spacing: -0.03em;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--fg);
 }
 
 p { margin: 0 0 1rem; }
+p:last-child { margin-bottom: 0; }
 
-a { color: var(--pink); text-decoration-thickness: 1px; text-underline-offset: 3px; }
-
-code {
-  font: 0.875em/1.5 var(--mono);
-  background: var(--panel);
-  padding: 0.12em 0.36em;
-  border-radius: 3px;
-}
-
-pre {
-  background: var(--panel);
-  border: 1px solid var(--rule);
-  border-radius: 6px;
-  padding: 1.35rem 1.75rem;
-  overflow-x: auto;
-  margin: 0 0 1rem;
-}
-
-pre code { background: none; padding: 0; font-size: 0.82rem; line-height: 1.9; }
-
-pre .c { color: var(--dim); }
-
+.note { color: var(--dim); font-size: 0.82rem; line-height: 1.6; }
 .dim { color: var(--dim); }
-.note { color: var(--dim); font-size: 0.9rem; }
 
-/* ---- live probes --------------------------------------------------- */
+/* ---- properties ---------------------------------------------------- */
 
-.probes {
-  border: 1px solid var(--rule);
-  border-radius: 6px;
-  background: var(--panel);
-  overflow: hidden;
-  margin-bottom: 1rem;
+.plain { margin: 0; padding: 0; list-style: none; }
+.plain li { padding: 0.15rem 0; }
+
+/* ---- stats: numbers and the bound --------------------------------- */
+/* Fixed-width figures over a rule, the way a datasheet tabulates them. */
+
+.stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
+  gap: 1.75rem 1.5rem;
+  margin: 0;
 }
 
-/* Every row pads the same, whether it is a probe or the placeholder. */
-.probes > * { padding: 1.1rem 1.75rem; margin: 0; }
+.stats div { border-top: 1px solid var(--rule); padding-top: 0.75rem; }
 
-.probe {
+.stats dt {
+  color: var(--fg);
+  font-size: 1.6rem;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.stats dd {
+  margin: 0.55rem 0 0;
+  color: var(--dim);
+  font-size: 0.78rem;
+  line-height: 1.5;
+}
+
+/* ---- live responses ------------------------------------------------ */
+/* Request, why, status -- the request and status fixed-width so they line up
+   the way a log would, the reason between them in the quieter colour. */
+
+.responses { margin: 0 0 1rem; }
+
+.response {
   display: grid;
-  grid-template-columns: 14rem minmax(0, 1fr) auto;
-  gap: 0 2.5rem;
+  grid-template-columns: 13rem 1fr auto;
+  gap: 0 1.5rem;
   align-items: baseline;
+  padding: 0.7rem 0;
   border-bottom: 1px solid var(--rule);
   font-size: 0.82rem;
 }
 
-.probe:last-child { border-bottom: none; }
+.responses .response:first-child { border-top: 1px solid var(--rule); }
 
-.probe .sent { font-family: var(--mono); color: var(--fg); overflow-wrap: anywhere; }
-.probe .why { color: var(--dim); font-size: 0.82rem; }
-.probe .got { font-family: var(--mono); font-weight: 700; white-space: nowrap; text-align: right; }
-.probe .got.refused { color: var(--pink); }
-.probe .got.served { color: var(--ok); }
+.response .req { color: var(--fg); overflow-wrap: anywhere; }
+.response .why { color: var(--dim); }
+.response .status { color: var(--fg); white-space: nowrap; text-align: right; font-variant-numeric: tabular-nums; }
 
-@media (max-width: 54rem) {
-  .probe { grid-template-columns: minmax(0, 1fr) auto; }
-  .probe .why { grid-column: 1 / -1; padding-top: 0.35rem; }
+.pending { padding: 0.7rem 0; color: var(--dim); }
+
+/* ---- code blocks --------------------------------------------------- */
+
+pre {
+  margin: 0 0 1rem;
+  padding: 1.1rem 1.25rem;
+  border: 1px solid var(--rule);
+  overflow-x: auto;
+  color: var(--fg);
 }
 
-/* ---- bounds -------------------------------------------------------- */
+pre code { font-size: 0.78rem; line-height: 1.85; }
+pre .c { color: var(--dim); }
 
-.bounds {
-  display: grid;
-  grid-template-columns: repeat(5, 1fr);
-  gap: 1.75rem 2rem;
-  margin: 0;
+code:not(pre code) {
+  color: var(--fg);
+  font-size: 0.9em;
+  padding: 0.1em 0.3em;
+  background: #f2f2f2;
 }
 
-.bounds div { border-top: 1px solid var(--rule); padding-top: 0.85rem; }
+/* ---- references ---------------------------------------------------- */
 
-.bounds dt {
-  font-family: var(--mono);
-  font-size: clamp(1.1rem, 2vw, 1.5rem);
-  font-weight: 700;
-  letter-spacing: -0.03em;
-  color: var(--pink);
-}
-
-.bounds dd { margin: 0.45rem 0 0; color: var(--dim); font-size: 0.8rem; line-height: 1.45; }
-
-@media (max-width: 62rem) {
-  .bounds { grid-template-columns: repeat(2, 1fr); }
-}
-
-@media (max-width: 34rem) {
-  .bounds { grid-template-columns: 1fr; }
-}
+.refs { line-height: 2; }
 
 /* ---- footer -------------------------------------------------------- */
 
 footer {
-  padding-top: 2.5rem;
+  margin-top: 4rem;
+  padding-top: 1.5rem;
   border-top: 1px solid var(--rule);
-  font-size: 0.875rem;
 }
 
-footer p { margin: 0 0 0.5rem; }
+.precision { color: var(--dim); font-size: 0.82rem; line-height: 1.6; }
+.creed { margin: 1.25rem 0 0; line-height: 1.5; color: var(--fg); }
 
-@media (max-width: 40rem) {
-  body { padding: 0 1.25rem 4rem; }
-  header { padding: 4rem 0 3rem; }
-  .lockup { flex-direction: column; align-items: flex-start; gap: 1rem; }
-  .tagline { border-left: none; padding-left: 0; }
+/* ---- narrow -------------------------------------------------------- */
+
+@media (max-width: 34rem) {
+  header { padding: 3.5rem 0 2.5rem; }
+  .response {
+    grid-template-columns: 1fr auto;
+    gap: 0.15rem 1rem;
+  }
+  .response .why { grid-column: 1 / -1; }
 }
